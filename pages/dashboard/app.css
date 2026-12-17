@@ -1,0 +1,101 @@
+:root {
+  --bg: #f6f5fb;
+  --card: #ffffff;
+  --card-2: #f1effa;
+  --border: #e3dff2;
+  --text: #222036;
+  --muted: #6e6b85;
+  --primary: #7c5cff;
+  --primary-soft: rgba(124, 92, 255, 0.12);
+  --ok: #10b981;
+  --warn: #f59e0b;
+  --danger: #ef4444;
+  --radius: 14px;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #12131d;
+    --card: #1a1c2a;
+    --card-2: #222538;
+    --border: #2f334d;
+    --text: #eceefa;
+    --muted: #989cb8;
+    --primary: #9b82ff;
+    --primary-soft: rgba(155, 130, 255, 0.16);
+  }
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0; padding: 16px;
+  font-family: "PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
+  background: var(--bg); color: var(--text); line-height: 1.6;
+}
+.ab-shell { max-width: 1180px; margin: 0 auto; }
+.ab-header {
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px;
+  background: var(--card); border: 1px solid var(--border); border-radius: var(--radius);
+  padding: 16px 20px; margin-bottom: 14px;
+}
+.ab-brand { display: flex; align-items: center; gap: 12px; }
+.ab-logo { font-size: 1.9rem; }
+.ab-header h1 { margin: 0; font-size: 1.18rem; }
+.ab-sub { margin: 2px 0 0; font-size: .82rem; color: var(--muted); }
+.ab-header-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+
+.ab-tabs { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 16px; }
+.ab-tab {
+  padding: 8px 14px; border-radius: 10px; border: 1px solid var(--border);
+  background: var(--card); color: var(--muted); font-weight: 600; font-size: .86rem; cursor: pointer;
+}
+.ab-tab.active { background: var(--primary); border-color: var(--primary); color: #fff; }
+
+.ab-card {
+  background: var(--card); border: 1px solid var(--border); border-radius: var(--radius);
+  padding: 18px; margin-bottom: 14px;
+}
+.ab-card h2, .ab-card h3 { margin: 0 0 12px; font-size: 1rem; }
+.ab-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-bottom: 14px; }
+.ab-stat {
+  background: var(--card-2); border-radius: 12px; padding: 14px; border: 1px solid var(--border);
+}
+.ab-stat b { display: block; font-size: 1.55rem; color: var(--primary); }
+.ab-stat span { font-size: .8rem; color: var(--muted); }
+
+.ab-row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+.ab-col { flex: 1; min-width: 220px; }
+.ab-btn {
+  display: inline-flex; align-items: center; gap: 6px; padding: 7px 14px; border-radius: 9px;
+  border: 1px solid var(--border); background: var(--card-2); color: var(--text);
+  font-size: .84rem; font-weight: 600; cursor: pointer; text-decoration: none;
+}
+.ab-btn:hover { border-color: var(--primary); color: var(--primary); }
+.ab-btn-primary { background: var(--primary); border-color: var(--primary); color: #fff; }
+.ab-btn-primary:hover { opacity: .92; color: #fff; }
+.ab-btn-danger { border-color: var(--danger); color: var(--danger); background: transparent; }
+
+.ab-input, .ab-textarea, .ab-select {
+  width: 100%; padding: 8px 11px; border-radius: 9px; border: 1px solid var(--border);
+  background: var(--card-2); color: var(--text); font-family: inherit; font-size: .88rem;
+}
+.ab-textarea { min-height: 120px; resize: vertical; }
+.ab-label { display: block; font-size: .8rem; color: var(--muted); margin: 10px 0 4px; font-weight: 600; }
+
+.ab-table { width: 100%; border-collapse: collapse; font-size: .86rem; }
+.ab-table th, .ab-table td { padding: 10px 8px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }
+.ab-table th { color: var(--muted); font-weight: 600; }
+
+.ab-badge {
+  display: inline-block; padding: 2px 8px; border-radius: 99px; font-size: .74rem; font-weight: 600;
+  background: var(--primary-soft); color: var(--primary);
+}
+.ab-badge.ok { background: rgba(16,185,129,.15); color: var(--ok); }
+.ab-badge.warn { background: rgba(245,158,11,.15); color: var(--warn); }
+
+.ab-pre {
+  background: var(--card-2); border: 1px solid var(--border); border-radius: 10px;
+  padding: 12px; font-size: .82rem; white-space: pre-wrap; margin: 8px 0;
+}
+.ab-toast {
+  position: fixed; right: 20px; bottom: 20px; padding: 10px 16px; border-radius: 10px;
+  background: var(--ok); color: #fff; font-weight: 600; font-size: .86rem; display: none; z-index: 99;
+}

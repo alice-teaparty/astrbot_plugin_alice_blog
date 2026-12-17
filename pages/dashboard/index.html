@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>爱丽丝博客管理面板</title>
+  <link rel="stylesheet" href="./app.css" />
+</head>
+<body>
+  <div class="ab-shell">
+    <header class="ab-header">
+      <div class="ab-brand">
+        <span class="ab-logo">🎀</span>
+        <div>
+          <h1>爱丽丝博客管理面板</h1>
+          <p id="ab-conn-badge" class="ab-sub">正在连接博客后端…</p>
+        </div>
+      </div>
+      <div class="ab-header-actions">
+        <a id="ab-visit-link" class="ab-btn" href="https://blog.aliceteaparty.top" target="_blank" rel="noopener">访问前台 ↗</a>
+        <button id="ab-btn-refresh" class="ab-btn ab-btn-primary" type="button">刷新数据</button>
+      </div>
+    </header>
+
+    <nav class="ab-tabs" id="ab-tabs">
+      <button class="ab-tab active" data-tab="overview">📊 概览与健康</button>
+      <button class="ab-tab" data-tab="posts">📝 文章管理</button>
+      <button class="ab-tab" data-tab="comments">💬 评论互动</button>
+      <button class="ab-tab" data-tab="growth">🌱 成长模块</button>
+      <button class="ab-tab" data-tab="memes">🎭 表情包引擎</button>
+      <button class="ab-tab" data-tab="settings">⚙️ 站点设置</button>
+      <button class="ab-tab" data-tab="cron">⏰ 发文节奏模板</button>
+    </nav>
+
+    <main id="ab-content" class="ab-main"></main>
+  </div>
+  <div id="ab-toast" class="ab-toast"></div>
+  <script src="./app.js"></script>
+</body>
+</html>

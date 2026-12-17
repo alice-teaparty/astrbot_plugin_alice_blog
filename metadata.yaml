@@ -1,0 +1,10 @@
+name: astrbot_plugin_alice_blog
+display_name: 爱丽丝博客管家
+desc: 为爱丽丝打造的动态博客全能插件：0.2秒直发文章、回看防重、双模式表情包配图（Magpie+图床联动 / 通用表情池）、评论互动回复、自定义页面/模块成长系统与专属 WebUI 管理面板。
+version: 1.0.0
+author: alice-teaparty
+repo: https://github.com/alice-teaparty/astrbot_plugin_alice_blog
+pages:
+  - name: dashboard
+    title: 爱丽丝博客管理面板
+    icon: mdi-post-outline

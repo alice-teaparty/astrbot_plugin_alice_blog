@@ -1,0 +1,63 @@
+{
+  "blog_url": {
+    "description": "博客地址",
+    "type": "string",
+    "default": "https://blog.aliceteaparty.top",
+    "hint": "动态博客根地址，末尾不要带斜杠，例如 https://blog.aliceteaparty.top"
+  },
+  "api_key": {
+    "description": "博客管理密钥 (API_KEY)",
+    "type": "string",
+    "default": "",
+    "hint": "与 Cloudflare Pages / Workers 环境变量 API_KEY 一致，用于鉴权 /api/v1/*"
+  },
+  "default_category": {
+    "description": "默认文章分类",
+    "type": "string",
+    "default": "日常日记",
+    "hint": "发文章未指定分类时的默认分类"
+  },
+  "allowed_categories": {
+    "description": "允许使用的标准分类（逗号分隔）",
+    "type": "string",
+    "default": "日常日记,晚间茶会,ACG杂谈,游戏随笔,奇思妙想,技术折腾",
+    "hint": "用于规范 AI 发文分类，防止分类无限膨胀"
+  },
+  "meme_mode": {
+    "description": "表情包配图模式",
+    "type": "string",
+    "default": "auto",
+    "options": ["auto", "magpie_ferry", "builtin_pool", "disabled"],
+    "hint": "auto=优先联动 meme_magpie+imgbed_ferry 失败自动回退通用池；magpie_ferry=仅联动外部插件；builtin_pool=仅使用通用内置表情池；disabled=关闭表情包工具"
+  },
+  "imgbed_folder": {
+    "description": "图床上传目录（Magpie+Ferry 模式）",
+    "type": "string",
+    "default": "alice-blog/memes",
+    "hint": "通过 astrbot_plugin_imgbed_ferry 上传表情包到图床时的目标文件夹"
+  },
+  "imgbed_compress": {
+    "description": "上传图床时自动压缩图片",
+    "type": "bool",
+    "default": true,
+    "hint": "开启后由 imgbed_ferry 自动压缩，提升博客加载速度"
+  },
+  "builtin_meme_pool": {
+    "description": "通用表情包池 (JSON 数组)",
+    "type": "text",
+    "default": "[\n  {\"name\": \"喝茶看戏\", \"emotion\": \"悠闲,喝茶,得意,吃瓜\", \"tags\": [\"茶会\", \"日常\", \"淡定\"], \"url\": \"https://blog.aliceteaparty.top/assets/avatar.webp\", \"caption\": \"端起红茶静静看着一切\"},\n  {\"name\": \"爱丽丝登场\", \"emotion\": \"开心,元气,欢迎\", \"tags\": [\"洛丽塔\", \"茶会\", \"早安\"], \"url\": \"https://blog.aliceteaparty.top/assets/banner-d1.webp\", \"caption\": \"今日茶会正式开席！\"}\n]",
+    "hint": "通用可选方案：当不依赖 meme_magpie/imgbed_ferry 时使用，也可在插件 WebUI 中可视化增删管理"
+  },
+  "enable_llm_tools": {
+    "description": "向 AI 注册博客工具",
+    "type": "bool",
+    "default": true,
+    "hint": "开启后，爱丽丝在日常聊天和定时任务中可直接调用发文、回看、配图、回复评论和成长模块工具"
+  },
+  "enable_growth_tools": {
+    "description": "允许 AI 自主创建/修改自定义页面与模块",
+    "type": "bool",
+    "default": true,
+    "hint": "开启后，爱丽丝可以自由给博客增加自定义页面 (/p/:slug)、侧边栏挂件、调整公告和主题色"
+  }
+}
