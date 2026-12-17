@@ -16,20 +16,29 @@
   let blogUrl = "https://blog.aliceteaparty.top";
   const CATEGORIES = ["日常日记", "晚间茶会", "ACG杂谈", "游戏随笔", "奇思妙想", "技术折腾"];
 
-  // --- 主题跟随宿主 / 手动切换 ---
+  // --- 主题跟随宿主（支持 AstrBot data-theme="dark"） / 手动切换 ---
   function getBridge() {
     return window.AstrBotPluginView || window.AstrBotPluginPage || null;
   }
-  function applyTheme(dark) {
+  function applyTheme(dark, persist = true) {
     document.documentElement.classList.toggle("dark", Boolean(dark));
-    localStorage.setItem("ab_webui_dark", dark ? "1" : "0");
+    document.documentElement.classList.toggle("light", !dark);
+    if (persist) localStorage.setItem("ab_webui_dark", dark ? "1" : "0");
   }
   const savedTheme = localStorage.getItem("ab_webui_dark");
-  if (savedTheme === "1" || (savedTheme === null && matchMedia("(prefers-color-scheme: dark)").matches)) {
-    document.documentElement.classList.add("dark");
+  if (savedTheme === "1") {
+    applyTheme(true, false);
+  } else if (savedTheme === "0") {
+    applyTheme(false, false);
+  } else {
+    const hostDark =
+      document.documentElement.getAttribute("data-theme") === "dark" ||
+      getBridge()?.getContext?.()?.isDark === true ||
+      matchMedia("(prefers-color-scheme: dark)").matches;
+    applyTheme(hostDark, false);
   }
   document.getElementById("ab-btn-theme").onclick = () => {
-    applyTheme(!document.documentElement.classList.contains("dark"));
+    applyTheme(!document.documentElement.classList.contains("dark"), true);
   };
 
   async function waitForBridge(timeoutMs = 1200) {
@@ -203,11 +212,55 @@
       visitLink.href = blogUrl;
     }
     if (!d.connected) {
-      updateConnBadge(false, "未连接：" + (d.error || "请检查插件配置"));
-      contentEl.innerHTML = `<div class="ab-card">
-        <h3>⚠️ 博客未连接</h3>
-        <p style="color:var(--muted)">${esc(d.error || "请先在插件配置中填写 blog_url 与 api_key。")}</p>
-      </div>`;
+      updateConnBadge(false, "博客远端暂不可用：" + (d.error || "请检查配置或稍后重试"));
+      const m = d.meme || {};
+      const rc = d.recap || {};
+      const pc = d.push_config || {};
+      contentEl.innerHTML = `
+        <div class="ab-card" style="border-color:var(--warn)">
+          <h3>⚠️ 博客远端暂未连通（本地群聊记忆与表情包管理仍可正常使用）</h3>
+          <p style="color:var(--muted);margin:0">${esc(d.error || "请检查插件配置中的 blog_url 与 api_key，或确认 Cloudflare D1 额度状态。")}</p>
+        </div>
+        <div class="ab-card">
+          <h3>🎭 表情包引擎状态（本地）</h3>
+          <div class="ab-row">
+            <span class="ab-badge">模式：${esc(m.mode)}</span>
+            <span class="ab-badge ${m.magpie_available ? "ok" : "warn"}">meme_magpie：${m.magpie_available ? "在线" : "未检测"}</span>
+            <span class="ab-badge ${m.ferry_available ? "ok" : "warn"}">imgbed_ferry：${m.ferry_available ? "在线" : "未检测"}</span>
+            <span class="ab-badge">通用池：${m.builtin_pool_count ?? 0} 张 · 上云缓存：${m.cloud_cache_count ?? 0} 张</span>
+          </div>
+        </div>
+        <div class="ab-card">
+          <h3>📣 群聊图文采集 & 发文自动推群配置（本地）</h3>
+          <div class="ab-row" style="margin-bottom:10px">
+            <span class="ab-badge ok">近 24h：${rc.messages_24h ?? 0} 条消息 · ${rc.images_24h ?? 0} 张群图</span>
+            <span class="ab-badge">已捕获活跃群：${esc((rc.known_groups || []).join(", ") || "等待群聊消息触发")}</span>
+          </div>
+          <div class="ab-row">
+            <div class="ab-col">
+              <label class="ab-label">采集群聊白名单（逗号分隔，留空=全部群）</label>
+              <input id="rc-groups" class="ab-input" value="${esc(pc.recap_groups || "")}" placeholder="如 1091576468,932436510" />
+            </div>
+            <div class="ab-col">
+              <label class="ab-label">新文章自动推送目标群聊（逗号分隔）</label>
+              <input id="rc-notify" class="ab-input" value="${esc(pc.notify_groups || "")}" placeholder="如 1091576468,932436510" />
+            </div>
+          </div>
+          <div class="ab-row" style="margin-top:12px">
+            <label style="display:flex;align-items:center;gap:6px;font-size:.85rem"><input id="rc-enable" type="checkbox" ${pc.enable_group_recap !== false ? "checked" : ""} /> 开启群聊图文记忆</label>
+            <label style="display:flex;align-items:center;gap:6px;font-size:.85rem"><input id="rc-autopush" type="checkbox" ${pc.auto_push_on_publish !== false ? "checked" : ""} /> 发文后自动推群</label>
+            <button id="rc-save" class="ab-btn ab-btn-primary">保存联动配置</button>
+          </div>
+        </div>`;
+      document.getElementById("rc-save").onclick = async () => {
+        await apiPost("recap/config", {
+          enable_group_recap: document.getElementById("rc-enable").checked,
+          auto_push_on_publish: document.getElementById("rc-autopush").checked,
+          recap_groups: document.getElementById("rc-groups").value.trim(),
+          notify_groups: document.getElementById("rc-notify").value.trim(),
+        });
+        toast("群聊图文采集与推群配置已保存！");
+      };
       return;
     }
     updateConnBadge(true, `在线 · ${blogUrl}`);
@@ -345,7 +398,7 @@
           <div class="ab-toolbar">
             <button type="button" class="ab-btn ab-btn-sm" data-ins="\n## 新小节标题\n\n">H2 小节</button>
             <button type="button" class="ab-btn ab-btn-sm" data-ins="\n![这里是温暖细致的图注](https://图片地址)\n">🖼️ 画廊大图注</button>
-            <button type="button" class="ab-btn ab-btn-sm" data-ins="\n![表情:这里是爱丽丝的吐槽](https://表情地址#meme)\n">🎭 表情贴纸</button>
+            <button type="button" class="ab-btn ab-btn-sm ab-btn-primary" id="pe-pick-meme">🎭 从表情库插入</button>
             <button type="button" class="ab-btn ab-btn-sm" data-ins="\n> [!TIP] 今日茶会小记\n> 写一句俏皮的补充或彩蛋。\n">💡 提示框</button>
           </div>
           <div class="ab-split">
@@ -411,6 +464,36 @@
         peContent.focus();
       };
     });
+    document.getElementById("pe-pick-meme").onclick = async () => {
+      const mdData = await apiGet("memes/status");
+      const allItems = [
+        ...(mdData.pool || []).map((x) => ({ url: x.url, name: x.name || "表情", caption: x.caption || x.name || "表情" })),
+        ...(mdData.cloud_cache || []).map((x) => ({ url: x.url, name: x.character || x.emotion || x.emoji_id, caption: x.caption || x.emotion || "表情" })),
+      ];
+      if (!allItems.length) return toast("表情库为空，请先到「表情包引擎」添加", true);
+      modalTitle.textContent = "🎭 点击选择要插入正文的表情包";
+      modalBody.innerHTML = `<div class="ab-picker-grid">${allItems.map((it, idx) => `
+        <div class="ab-picker-item" data-pick-idx="${idx}" title="${esc(it.caption)}">
+          <img src="${esc(it.url)}" alt="${esc(it.name)}" />
+          <span>${esc(it.name)}</span>
+        </div>`).join("")}</div>`;
+      modalFoot.innerHTML = `<button class="ab-btn" id="m-cancel">关闭</button>`;
+      modalEl.classList.remove("hidden");
+      document.getElementById("m-cancel").onclick = closeModal;
+      modalBody.querySelectorAll("[data-pick-idx]").forEach((el) => {
+        el.onclick = () => {
+          const it = allItems[Number(el.dataset.pickIdx)];
+          const mdUrl = it.url.includes("#") ? it.url : `${it.url}#meme`;
+          const snippet = `\n![表情:${it.caption}](${mdUrl})\n`;
+          const st = peContent.selectionStart ?? peContent.value.length;
+          peContent.value = peContent.value.slice(0, st) + snippet + peContent.value.slice(st);
+          syncPreview();
+          closeModal();
+          peContent.focus();
+          toast(`已插入表情「${it.name}」`);
+        };
+      });
+    };
 
     document.getElementById("p-new-btn").onclick = () => {
       document.getElementById("pe-heading").textContent = "✍️ 新建文章";
@@ -609,7 +692,7 @@
                       <div class="ab-img-id">${esc(im.image_id)}</div>
                       <div class="ab-row" style="margin-top:auto;padding-top:4px">
                         <button class="ab-btn ab-btn-sm" data-copy-id="${esc(im.image_id)}">复制 ID</button>
-                        ${im.uploaded_url ? `<a class="ab-badge ok" href="${esc(im.uploaded_url)}" target="_blank">已上图床 ↗</a>` : '<span class="ab-badge">待 AI 选用</span>'}
+                        ${im.uploaded_url ? `<a class="ab-badge ok" href="${esc(im.uploaded_url)}" target="_blank">图床 ↗</a><button class="ab-btn ab-btn-sm" data-collect-img="${esc(im.uploaded_url)}" data-collect-name="${esc(im.sender_name || "群聊神图")}">⭐ 收编</button>` : '<span class="ab-badge">待 AI 选用</span>'}
                       </div>
                     </div>
                   </div>
@@ -644,6 +727,23 @@
       btn.onclick = async () => {
         await navigator.clipboard.writeText(btn.dataset.copyId);
         toast("已复制 image_id：" + btn.dataset.copyId);
+      };
+    });
+    contentEl.querySelectorAll("[data-collect-img]").forEach((btn) => {
+      btn.onclick = async () => {
+        const emo = await openInputModal("⭐ 将群图收编进通用表情池", {
+          label: "给这张群图打上情绪关键词（逗号分隔，如 搞笑,吃瓜,震惊）",
+          defaultVal: "群聊,搞笑,日常",
+          okText: "收编进表情池",
+        });
+        if (emo === null) return;
+        await apiPost("memes/collect", {
+          url: btn.dataset.collectImg,
+          name: `${btn.dataset.collectName}的群图`,
+          emotion: emo.trim() || "日常",
+          caption: `${btn.dataset.collectName}贡献的群聊神图`,
+        });
+        toast("已收编进通用表情包池！");
       };
     });
 
@@ -827,20 +927,33 @@
     }));
   }
 
-  // ==================== 6. 表情包引擎（可视化图卡网格 + 在线试搜） ====================
+  // ==================== 6. 表情包引擎 2.0（双源试搜 + Magpie 上云记录 + 可视化编辑 + 坏链检测） ====================
   let memeJsonMode = false;
+  let memeFilter = "";
+  let memeBrokenSet = new Set();
 
   async function renderMemes() {
     const d = await apiGet("memes/status");
     const st = d.status || {};
-    let pool = Array.isArray(d.pool) ? d.pool : [];
+    const pool = Array.isArray(d.pool) ? d.pool : [];
+    const cloudCache = Array.isArray(d.cloud_cache) ? d.cloud_cache : [];
+
+    const filteredPool = pool
+      .map((item, idx) => ({ item, idx }))
+      .filter(({ item }) => {
+        if (!memeFilter) return true;
+        const hay = `${item.name || ""} ${item.emotion || ""} ${item.caption || ""} ${(item.tags || []).join(" ")}`.toLowerCase();
+        return hay.includes(memeFilter.toLowerCase());
+      });
 
     contentEl.innerHTML = `
       <div class="ab-card">
-        <h3>🎭 双模式表情包引擎配置</h3>
+        <h3>🎭 表情包引擎 2.0 · 模式与双源联调</h3>
         <div class="ab-row" style="margin-bottom:12px">
-          <span class="ab-badge ${st.magpie_available ? "ok" : "warn"}">astrbot_plugin_meme_magpie：${st.magpie_available ? "已就绪" : "未检测到"}</span>
-          <span class="ab-badge ${st.ferry_available ? "ok" : "warn"}">astrbot_plugin_imgbed_ferry：${st.ferry_available ? "已就绪" : "未检测到"}</span>
+          <span class="ab-badge ${st.magpie_available ? "ok" : "warn"}">meme_magpie：${st.magpie_available ? "已就绪" : "未检测到"}</span>
+          <span class="ab-badge ${st.ferry_available ? "ok" : "warn"}">imgbed_ferry：${st.ferry_available ? "已就绪" : "未检测到"}</span>
+          <span class="ab-badge">Magpie 上云缓存：${st.cloud_cache_count ?? cloudCache.length} 张</span>
+          <span class="ab-badge">内置防复读队列：近 18 次自动避重</span>
         </div>
         <div class="ab-row">
           <div class="ab-col">
@@ -859,16 +972,51 @@
         </div>
         <div class="ab-row" style="margin-top:12px">
           <button id="m-save-mode" class="ab-btn ab-btn-primary">💾 保存模式配置</button>
-          <input id="m-test-q" class="ab-input" style="max-width:220px;margin-left:auto" placeholder="试搜情绪词，如 开心 / 喝茶" />
-          <button id="m-test-btn" class="ab-btn">🔍 在线试搜通用池</button>
+          <select id="m-test-src" class="ab-select" style="width:140px;margin-left:auto">
+            <option value="magpie">试搜 Magpie 库</option>
+            <option value="builtin">试搜通用表情池</option>
+          </select>
+          <input id="m-test-q" class="ab-input" style="max-width:200px" placeholder="输入情绪词，如 开心 / 喝茶" />
+          <button id="m-test-btn" class="ab-btn">🔍 在线试搜</button>
         </div>
         <div id="m-test-out" class="hidden" style="margin-top:12px;padding:12px;border-radius:10px;background:var(--card-2)"></div>
       </div>
 
       <div class="ab-card">
         <div class="ab-row" style="justify-content:space-between;margin-bottom:10px">
-          <h3 style="margin:0">🖼️ 通用内置表情包池（${pool.length} 张）</h3>
-          <button id="m-toggle-json" class="ab-btn ab-btn-sm">${memeJsonMode ? "切换为可视化卡片" : "切换为高级 JSON"}</button>
+          <h3 style="margin:0">📜 Magpie 已上云直链缓存 & 使用记录（${cloudCache.length} 张 · 二次命中 0ms 秒出）</h3>
+          ${cloudCache.length ? '<button id="m-clear-cache" class="ab-btn ab-btn-sm ab-btn-danger">🧹 清空全部缓存</button>' : ""}
+        </div>
+        ${
+          cloudCache.length
+            ? `<div class="ab-meme-grid">
+                ${cloudCache.map((c) => `
+                  <div class="ab-meme-card">
+                    <img class="ab-meme-thumb" src="${esc(c.url)}" data-preview-img="${esc(c.url)}" alt="${esc(c.emoji_id)}" />
+                    <div class="ab-row" style="justify-content:space-between">
+                      <b style="font-size:.82rem">${esc(c.character || c.emotion || c.emoji_id)}</b>
+                      <span class="ab-badge ok">用过 ${c.use_count || 1} 次</span>
+                    </div>
+                    <div style="font-size:.74rem;color:var(--muted);flex:1">${esc(c.caption || c.work || "")}</div>
+                    <div class="ab-row">
+                      <button class="ab-btn ab-btn-sm" data-collect-cloud="${esc(c.url)}" data-cc-name="${esc(c.character || c.emotion || "Magpie表情")}" data-cc-emo="${esc(c.emotion || "日常")}" data-cc-cap="${esc(c.caption || "")}">⭐ 收藏</button>
+                      <button class="ab-btn ab-btn-sm ab-btn-danger" data-del-cache="${esc(c.emoji_id)}">清缓存</button>
+                    </div>
+                  </div>
+                `).join("")}
+              </div>`
+            : '<div style="color:var(--muted);font-size:.86rem;padding:10px 0">爱丽丝通过 Magpie+图床用过表情包后，所有上云直链会自动记录在这里，避免重复上传图床～</div>'
+        }
+      </div>
+
+      <div class="ab-card">
+        <div class="ab-row" style="justify-content:space-between;margin-bottom:10px">
+          <h3 style="margin:0">🖼️ 通用内置表情包池（${filteredPool.length}/${pool.length} 张）</h3>
+          <div class="ab-row">
+            <input id="m-filter" class="ab-input" style="max-width:170px" placeholder="按名称/情绪筛选…" value="${esc(memeFilter)}" />
+            <button id="m-health-btn" class="ab-btn ab-btn-sm">🩺 一键坏链检测</button>
+            <button id="m-toggle-json" class="ab-btn ab-btn-sm">${memeJsonMode ? "可视化卡片" : "高级 JSON"}</button>
+          </div>
         </div>
         ${
           memeJsonMode
@@ -879,16 +1027,22 @@
                 <input id="mn-emo" class="ab-input ab-col" placeholder="情绪关键词（逗号分隔，如 悠闲,得意）" />
                 <input id="mn-url" class="ab-input ab-col" placeholder="图片直链 URL *" />
                 <input id="mn-cap" class="ab-input ab-col" placeholder="默认图注吐槽" />
-                <button id="mn-add" class="ab-btn ab-btn-primary">+ 添加到表情池</button>
+                <button id="mn-add" class="ab-btn ab-btn-primary">+ 添加</button>
               </div>
               <div class="ab-meme-grid">
-                ${pool.map((item, idx) => `
-                  <div class="ab-meme-card">
-                    <img class="ab-meme-thumb" src="${esc(item.url)}" alt="${esc(item.name)}" />
-                    <b style="font-size:.86rem">${esc(item.name || "未命名")}</b>
+                ${filteredPool.map(({ item, idx }) => `
+                  <div class="ab-meme-card ${memeBrokenSet.has(idx) ? "is-broken" : ""}">
+                    <img class="ab-meme-thumb" src="${esc(item.url)}" data-preview-img="${esc(item.url)}" alt="${esc(item.name)}" />
+                    <div class="ab-row" style="justify-content:space-between">
+                      <b style="font-size:.85rem">${esc(item.name || "未命名")}</b>
+                      ${memeBrokenSet.has(idx) ? '<span class="ab-badge warn">坏链</span>' : ""}
+                    </div>
                     <div style="font-size:.75rem;color:var(--primary)">${esc(item.emotion || "")}</div>
                     <div style="font-size:.75rem;color:var(--muted);flex:1">${esc(item.caption || "")}</div>
-                    <button class="ab-btn ab-btn-sm ab-btn-danger" data-mdel="${idx}">移除</button>
+                    <div class="ab-row">
+                      <button class="ab-btn ab-btn-sm" data-medit="${idx}">编辑</button>
+                      <button class="ab-btn ab-btn-sm ab-btn-danger" data-mdel="${idx}">移除</button>
+                    </div>
                   </div>
                 `).join("")}
               </div>`
@@ -907,14 +1061,73 @@
 
     document.getElementById("m-save-mode").onclick = () => saveAll(pool);
     document.getElementById("m-toggle-json").onclick = () => { memeJsonMode = !memeJsonMode; renderMemes(); };
+    const mf = document.getElementById("m-filter");
+    if (mf) {
+      mf.onkeydown = (e) => { if (e.key === "Enter") { memeFilter = mf.value.trim(); renderMemes(); } };
+      mf.onchange = () => { memeFilter = mf.value.trim(); renderMemes(); };
+    }
+
+    contentEl.querySelectorAll("[data-preview-img]").forEach((img) => {
+      img.onclick = () => openImageModal("表情大图预览", img.dataset.previewImg);
+    });
+
+    document.getElementById("m-health-btn").onclick = async () => {
+      toast("正在并发检测所有表情图链接…");
+      const r = await apiPost("memes/health", {});
+      memeBrokenSet = new Set((r.results || []).filter((x) => !x.ok).map((x) => x.index));
+      if (r.broken > 0) toast(`检测完成：发现 ${r.broken} 张失效链接（已标红）`, true);
+      else toast(`检测完成：全部 ${r.total} 张表情图片链接健康 ✓`);
+      renderMemes();
+    };
+
+    const clearAllBtn = document.getElementById("m-clear-cache");
+    if (clearAllBtn) {
+      clearAllBtn.onclick = async () => {
+        if (!(await openConfirm("清空上云缓存", "确定清空全部 Magpie 图床映射缓存吗？下次命中同图时会重新上传图床。"))) return;
+        await apiPost("memes/cache/delete", {});
+        toast("缓存已清空");
+        renderMemes();
+      };
+    }
+    contentEl.querySelectorAll("[data-del-cache]").forEach((b) => {
+      b.onclick = async () => {
+        await apiPost("memes/cache/delete", { emoji_id: b.dataset.delCache });
+        toast("已清除该条缓存");
+        renderMemes();
+      };
+    });
+    contentEl.querySelectorAll("[data-collect-cloud]").forEach((b) => {
+      b.onclick = async () => {
+        await apiPost("memes/collect", {
+          url: b.dataset.collectCloud,
+          name: b.dataset.ccName,
+          emotion: b.dataset.ccEmo,
+          caption: b.dataset.ccCap,
+        });
+        toast("已收藏进通用表情包池！");
+        renderMemes();
+      };
+    });
 
     document.getElementById("m-test-btn").onclick = async () => {
       const q = document.getElementById("m-test-q").value.trim() || "开心";
-      const res = await apiPost("memes/test", { query: q });
+      const source = document.getElementById("m-test-src").value;
+      const res = await apiPost("memes/test", { query: q, source });
       const out = document.getElementById("m-test-out");
       out.classList.remove("hidden");
       if (!res.ok) {
-        out.innerHTML = `<span style="color:var(--danger)">未命中：${esc(res.error)}</span>`;
+        out.innerHTML = `<span style="color:var(--danger)">未命中 / 提示：${esc(res.error)}</span>`;
+      } else if (res.source === "magpie") {
+        const items = res.items || [];
+        out.innerHTML = items.length
+          ? `<div style="font-size:.84rem;display:flex;flex-direction:column;gap:6px">
+              <b>Magpie 命中 ${items.length} 条候选：</b>
+              ${items.map((it) => `<div style="padding:6px 10px;border-radius:8px;background:var(--card)">
+                <code>${esc(it.emoji_id)}</code> · <b>${esc(it.character || "未标记角色")}</b> (${esc(it.emotion || "")}) ${esc(it.scene || "")}
+                ${it.cached_url ? `<a class="ab-badge ok" style="margin-left:6px" href="${esc(it.cached_url)}" target="_blank">已上云 ↗</a>` : ""}
+              </div>`).join("")}
+            </div>`
+          : `<span style="color:var(--muted)">Magpie 没有找到匹配「${esc(q)}」的表情</span>`;
       } else {
         out.innerHTML = `<div class="ab-row">
           <img src="${esc(res.url)}" style="width:72px;height:72px;object-fit:contain;border-radius:8px;background:var(--card)" />
@@ -953,6 +1166,44 @@
         ];
         await saveAll(nextPool);
       };
+      contentEl.querySelectorAll("[data-medit]").forEach((btn) => {
+        btn.onclick = () => {
+          const idx = Number(btn.dataset.medit);
+          const it = pool[idx];
+          modalTitle.textContent = `✏️ 编辑表情：${it.name || ""}`;
+          modalBody.innerHTML = `
+            <label class="ab-label" style="margin-top:0">表情名称</label>
+            <input id="me-name" class="ab-input" value="${esc(it.name || "")}" />
+            <label class="ab-label">情绪关键词（逗号分隔）</label>
+            <input id="me-emo" class="ab-input" value="${esc(it.emotion || "")}" />
+            <label class="ab-label">图片直链 URL</label>
+            <input id="me-url" class="ab-input" value="${esc(it.url || "")}" />
+            <label class="ab-label">默认吐槽图注</label>
+            <input id="me-cap" class="ab-input" value="${esc(it.caption || "")}" />`;
+          modalFoot.innerHTML = `
+            <button class="ab-btn" id="m-cancel">取消</button>
+            <button class="ab-btn ab-btn-primary" id="m-ok">保存修改</button>`;
+          modalEl.classList.remove("hidden");
+          document.getElementById("m-cancel").onclick = closeModal;
+          document.getElementById("m-ok").onclick = async () => {
+            const emo = document.getElementById("me-emo").value.trim() || "日常";
+            const updated = pool.map((x, i) =>
+              i === idx
+                ? {
+                    ...x,
+                    name: document.getElementById("me-name").value.trim() || "未命名",
+                    emotion: emo,
+                    tags: emo.split(/[,，]/).map((t) => t.trim()).filter(Boolean),
+                    url: document.getElementById("me-url").value.trim(),
+                    caption: document.getElementById("me-cap").value.trim(),
+                  }
+                : x
+            );
+            closeModal();
+            await saveAll(updated);
+          };
+        };
+      });
       contentEl.querySelectorAll("[data-mdel]").forEach((btn) => {
         btn.onclick = async () => {
           const idx = Number(btn.dataset.mdel);

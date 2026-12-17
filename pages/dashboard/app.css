@@ -14,7 +14,8 @@
   --radius: 15px;
   --shadow: 0 4px 18px -6px rgba(45, 32, 108, 0.08);
 }
-html.dark {
+html.dark,
+html[data-theme="dark"] {
   --bg: #11131e;
   --card: #181b2a;
   --card-2: #21253a;
@@ -25,6 +26,18 @@ html.dark {
   --primary-2: #c084fc;
   --primary-soft: rgba(155, 130, 255, 0.16);
   --shadow: 0 8px 24px -6px rgba(0, 0, 0, 0.42);
+}
+html.light {
+  --bg: #f5f4fb;
+  --card: #ffffff;
+  --card-2: #f1effa;
+  --border: #e3dff3;
+  --text: #201e34;
+  --muted: #6c6884;
+  --primary: #7c5cff;
+  --primary-2: #a855f7;
+  --primary-soft: rgba(124, 92, 255, 0.12);
+  --shadow: 0 4px 18px -6px rgba(45, 32, 108, 0.08);
 }
 * { box-sizing: border-box; }
 body {
@@ -180,9 +193,21 @@ body {
 .ab-meme-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(195px, 1fr)); gap: 12px; margin-top: 12px; }
 .ab-meme-card {
   background: var(--card-2); border: 1px solid var(--border); border-radius: 12px;
-  padding: 10px; display: flex; flex-direction: column; gap: 6px;
+  padding: 10px; display: flex; flex-direction: column; gap: 6px; transition: border-color .15s;
 }
-.ab-meme-thumb { width: 100%; height: 120px; object-fit: contain; background: var(--card); border-radius: 8px; padding: 4px; }
+.ab-meme-card.is-broken { border-color: var(--danger); box-shadow: 0 0 0 2px rgba(239,68,68,.2); }
+.ab-meme-thumb { width: 100%; height: 120px; object-fit: contain; background: var(--card); border-radius: 8px; padding: 4px; cursor: zoom-in; }
+.ab-picker-grid {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+  gap: 8px; max-height: 52vh; overflow-y: auto; padding-right: 4px;
+}
+.ab-picker-item {
+  background: var(--card-2); border: 1px solid var(--border); border-radius: 10px;
+  padding: 6px; cursor: pointer; text-align: center; transition: border-color .15s, transform .15s;
+}
+.ab-picker-item:hover { border-color: var(--primary); transform: translateY(-2px); }
+.ab-picker-item img { width: 100%; height: 76px; object-fit: contain; border-radius: 6px; background: var(--card); }
+.ab-picker-item span { display: block; font-size: .74rem; margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* 站点设置色相滑块 */
 .ab-hue-slider {

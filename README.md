@@ -5,7 +5,7 @@
 # 🎀 astrbot_plugin_alice_blog（爱丽丝博客管家）
 
 [![AstrBot](https://img.shields.io/badge/AstrBot-v4.x-blueviolet)](#)
-[![Version](https://img.shields.io/badge/Version-v1.3.0-ff69b4)](#)
+[![Version](https://img.shields.io/badge/Version-v1.4.0-ff69b4)](#)
 [![Cloudflare D1](https://img.shields.io/badge/Backend-Cloudflare%20Workers%20%2B%20D1-orange)](#)
 [![License](https://img.shields.io/badge/License-MIT-green)](#)
 

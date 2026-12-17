@@ -155,9 +155,12 @@ class AliceBlogWebAPI:
             ("/settings", self.get_settings, ["GET"], "获取站点设置"),
             ("/settings/save", self.save_settings, ["POST"], "更新站点设置"),
             ("/anime/sync", self.sync_anime, ["POST"], "同步 Bangumi 追番"),
-            ("/memes/status", self.meme_status, ["GET"], "获取双模式表情包状态与池"),
+            ("/memes/status", self.meme_status, ["GET"], "获取双模式表情包状态、通用池与上云记录"),
             ("/memes/config", self.save_meme_config, ["POST"], "保存表情包模式与通用池"),
-            ("/memes/test", self.test_meme, ["POST"], "在线试搜通用表情包池"),
+            ("/memes/test", self.test_meme, ["POST"], "在线试搜表情包（支持通用池与 Magpie）"),
+            ("/memes/health", self.check_meme_health, ["POST"], "批量检测通用表情池图片链接健康度"),
+            ("/memes/cache/delete", self.delete_meme_cache, ["POST"], "清理 Magpie 上云直链缓存"),
+            ("/memes/collect", self.collect_meme, ["POST"], "将已有图床链接收藏进通用表情池"),
             ("/recap/status", self.recap_status, ["GET"], "获取群聊图文采集与推送状态"),
             ("/recap/config", self.save_recap_config, ["POST"], "保存群聊采集与自动推送配置"),
             ("/recap/feed", self.recap_feed, ["GET"], "获取群聊图文时间线与图片画廊"),
@@ -212,6 +215,12 @@ class AliceBlogWebAPI:
                     "error": str(e),
                     "meme": self.plugin.meme_service.get_status(),
                     "recap": recap,
+                    "push_config": {
+                        "enable_group_recap": bool(self.plugin.config.get("enable_group_recap", True)),
+                        "recap_groups": str(self.plugin.config.get("recap_groups", "")),
+                        "auto_push_on_publish": bool(self.plugin.config.get("auto_push_on_publish", True)),
+                        "notify_groups": str(self.plugin.config.get("notify_groups", "")),
+                    },
                 }
             )
 
@@ -401,6 +410,7 @@ class AliceBlogWebAPI:
             {
                 "status": self.plugin.meme_service.get_status(),
                 "pool": self.plugin.meme_service.get_builtin_pool(),
+                "cloud_cache": self.plugin.meme_service.list_cloud_cache(limit=40),
             }
         )
 
@@ -424,8 +434,46 @@ class AliceBlogWebAPI:
             body = await request.get_json(silent=True) or {}
             query = str(body.get("query", "")).strip() or "喝茶"
             caption = str(body.get("caption", "")).strip()
+            source = str(body.get("source", "builtin")).strip().lower()
+            if source == "magpie":
+                res = await self.plugin.meme_service.search_magpie_preview(query, limit=6)
+                return self._ok({"source": "magpie", **res})
             res = self.plugin.meme_service._pick_via_builtin_pool(query, caption=caption)
-            return self._ok(res)
+            return self._ok({"source": "builtin", **res})
+        except Exception as e:
+            return self._err(str(e))
+
+    async def check_meme_health(self):
+        try:
+            results = await self.plugin.meme_service.check_pool_health()
+            broken = sum(1 for r in results if not r.get("ok"))
+            return self._ok({"results": results, "total": len(results), "broken": broken})
+        except Exception as e:
+            return self._err(str(e))
+
+    async def delete_meme_cache(self):
+        try:
+            body = await request.get_json(silent=True) or {}
+            eid = str(body.get("emoji_id", "")).strip()
+            removed = self.plugin.meme_service.delete_cloud_cache(eid)
+            return self._ok({"removed": removed})
+        except Exception as e:
+            return self._err(str(e))
+
+    async def collect_meme(self):
+        try:
+            body = await request.get_json(silent=True) or {}
+            url = str(body.get("url", "")).strip()
+            if not url:
+                return self._err("缺少图片 URL")
+            name = str(body.get("name", "")).strip() or "收藏表情"
+            emotion = str(body.get("emotion", "")).strip() or "日常"
+            caption = str(body.get("caption", "")).strip() or name
+            tags = [t.strip() for t in emotion.replace("，", ",").split(",") if t.strip()]
+            pool = self.plugin.meme_service.add_to_builtin_pool(
+                {"name": name, "emotion": emotion, "tags": tags, "url": url, "caption": caption}
+            )
+            return self._ok({"count": len(pool)})
         except Exception as e:
             return self._err(str(e))
 
