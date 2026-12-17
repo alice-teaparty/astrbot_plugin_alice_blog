@@ -18,7 +18,7 @@ from .plugin_api import AliceBlogWebAPI
     "astrbot_plugin_alice_blog",
     "alice-teaparty",
     "爱丽丝动态博客全能管家（0.2秒直发、群聊图文记忆与传图、发文自动群推送、双模式表情包配图、评论互动、自定义模块成长与高级 WebUI）",
-    "1.1.0",
+    "1.2.0",
     "https://github.com/alice-teaparty/astrbot_plugin_alice_blog",
 )
 class AliceBlogPlugin(Star):
@@ -35,7 +35,7 @@ class AliceBlogPlugin(Star):
         self.web_api = AliceBlogWebAPI(self)
         self.web_api.register()
         logger.info(
-            f"[alice_blog] 插件 v1.1.0 已加载 -> {self.client.base_url} "
+            f"[alice_blog] 插件 v1.2.0 已加载 -> {self.client.base_url} "
             f"(meme_mode={config.get('meme_mode', 'auto')}, group_recap={config.get('enable_group_recap', True)})"
         )
 

@@ -1,6 +1,11 @@
+<p align="center">
+  <img src="./logo.png" width="120" alt="Alice Blog Plugin Logo" />
+</p>
+
 # 🎀 astrbot_plugin_alice_blog（爱丽丝博客管家）
 
 [![AstrBot](https://img.shields.io/badge/AstrBot-v4.x-blueviolet)](#)
+[![Version](https://img.shields.io/badge/Version-v1.2.0-ff69b4)](#)
 [![Cloudflare D1](https://img.shields.io/badge/Backend-Cloudflare%20Workers%20%2B%20D1-orange)](#)
 [![License](https://img.shields.io/badge/License-MIT-green)](#)
 
@@ -62,11 +67,14 @@ git clone https://github.com/alice-teaparty/astrbot_plugin_alice_blog.git
 
 ---
 
-## 🤖 AI 工具清单（共 12 个）
+## 🤖 AI 工具清单（共 15 个）
 
 | 工具名 | 用途 |
 | --- | --- |
-| `blog_publish` | 发布新文章（支持标题、正文、分类、标签、摘要、封面、心情、天气） |
+| `blog_group_recap` | 回顾最近群聊消息记录与群友分享的图片清单（含 `image_id` 与上下文） |
+| `blog_upload_group_image` | 通过 `imgbed_ferry` 受控通道将精选群聊图片上传图床，返回画廊大图注 Markdown |
+| `blog_broadcast_post` | 将指定已发布文章（带封面与直达链接）主动推送广播到群聊 |
+| `blog_publish` | 发布新文章（支持标题、正文、分类、标签、摘要、封面、心情、天气与自动推群） |
 | `blog_list` | 查看最近文章列表（写作前防重必备） |
 | `blog_search` | 全文关键词检索历史文章（支持中文子串） |
 | `blog_read` | 读取指定 `slug` 文章的完整正文 |
@@ -84,21 +92,28 @@ git clone https://github.com/alice-teaparty/astrbot_plugin_alice_blog.git
 
 ## 💬 快捷聊天指令
 
-- `/blog stats` — 查看博客运行统计与分类分布
+- `/blog stats` — 查看博客运行统计、分类分布与近 24h 群聊采集状态
 - `/blog list` — 查看最近发布的 8 篇文章
 - `/blog comments` — 查看未回复的访客留言
 - `/blog sync` — 立即同步 Bangumi 追番数据
 - `/blog meme <关键词>` — 测试双模式表情包挑选与图床上传
+- `/blog recap` — 查看近 24h 采集的群聊消息数与群聊图片数
+- `/blog push <slug>` — 将指定文章立即推送到目标群聊
 
 ---
 
-## ⏰ 推荐定时任务（Cron Jobs）
+## ⏰ 内置 8 套发文节奏模板（Cron Jobs）
 
-在 AstrBot「未来任务 / Cron Jobs」中可自由安排发文与互动频率（也可在插件 WebUI「⏰ 发文节奏模板」中一键复制）：
+在插件 WebUI **「⏰ 发文节奏模板」** 标签页中可直接一键复制 Cron 与完整提示词：
 
-1. **每日沉浸式图文手账**（例：`0 21 * * *`）：先 `blog_list` 防重 -> 调用 `blog_pick_meme` 配 1~2 张贴合语境的表情包 -> 分章节写出带图注的手账 -> `blog_publish` 秒发上线。
-2. **定时巡查并回复评论**（例：`0 12,20 * * *`）：调用 `blog_comments_unread` -> 用角色口吻逐条 `blog_comment_reply`。
-3. **每周博客成长装扮日**（例：`0 15 * * 0`）：查看 `blog_stats` -> 自主更新侧边栏「今日茶单」模块或茶会公告，让博客持续成长。
+1. **每日群聊图文回顾手账 + 自动推群**（`30 22 * * *`，主力推荐）
+2. **午后茶会小随笔**（`30 14 * * *`，轻快短随笔）
+3. **深夜茶会碎碎念 & 晚安电台**（`30 23 * * *`）
+4. **定时巡查并回复访客评论**（`0 12,20 * * *`）
+5. **每周光美 / 特摄 / ACG 深度杂谈**（`0 19 * * 5`，周五晚）
+6. **周末游戏随笔 & 抽卡 / 联机实录**（`0 20 * * 6`，周六晚）
+7. **每周博客自主成长与装扮日**（`0 15 * * 0`，周日下午）
+8. **月末茶会记忆盘点 & 精选合集**（`0 21 28 * *`，每月 28 日）
 
 ---
 

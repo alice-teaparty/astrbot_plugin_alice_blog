@@ -148,7 +148,7 @@ class GroupArchiveStore:
         now_dt = datetime.now()
         now_str = now_dt.strftime("%Y-%m-%d %H:%M:%S")
 
-        if text:
+        if text and not text.startswith("/"):
             with self._connect() as conn:
                 conn.execute(
                     """

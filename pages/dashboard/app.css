@@ -38,6 +38,7 @@ body {
 }
 .ab-brand { display: flex; align-items: center; gap: 12px; }
 .ab-logo { font-size: 1.9rem; }
+.ab-logo-img { width: 46px; height: 46px; border-radius: 12px; object-fit: cover; box-shadow: 0 4px 12px rgba(124,92,255,.22); }
 .ab-header h1 { margin: 0; font-size: 1.18rem; }
 .ab-sub { margin: 2px 0 0; font-size: .82rem; color: var(--muted); }
 .ab-header-actions { display: flex; gap: 8px; flex-wrap: wrap; }

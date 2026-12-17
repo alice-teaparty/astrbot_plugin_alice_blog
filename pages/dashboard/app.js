@@ -458,17 +458,23 @@
     const d = await apiGet("templates");
     const list = d.templates || [];
     contentEl.innerHTML = `<div class="ab-card">
-      <h3>⏰ 推荐定时任务模板（自由安排爱丽丝的发文与互动节奏）</h3>
+      <h3>⏰ 推荐发文节奏模板（共 ${list.length} 套 · 自由组合爱丽丝的茶会日常）</h3>
       <p style="color:var(--muted);font-size:.86rem;margin-top:0">复制下方 Cron 表达式和提示词到 AstrBot「未来任务 / Cron Jobs」即可自由启用或调整频率。</p>
       ${list.map((t, i) => `
         <div class="ab-card" style="background:var(--card-2)">
           <div class="ab-row" style="justify-content:space-between">
-            <b>${esc(t.name)}</b>
+            <div class="ab-row">
+              <b>${esc(t.name)}</b>
+              ${t.tag ? `<span class="ab-badge ok">${esc(t.tag)}</span>` : ""}
+            </div>
             <span class="ab-badge">Cron: ${esc(t.cron)}</span>
           </div>
           <p style="font-size:.84rem;color:var(--muted);margin:6px 0">${esc(t.desc)}</p>
           <pre class="ab-pre" id="tpl-${i}">${esc(t.prompt)}</pre>
-          <button class="ab-btn ab-btn-primary" data-copy="tpl-${i}">复制提示词</button>
+          <div class="ab-row">
+            <button class="ab-btn ab-btn-primary" data-copy="tpl-${i}">📋 复制提示词</button>
+            <button class="ab-btn" data-copy-cron="${esc(t.cron)}">⏱️ 复制 Cron (${esc(t.cron)})</button>
+          </div>
         </div>
       `).join("")}
     </div>`;
@@ -477,6 +483,12 @@
         const text = document.getElementById(btn.dataset.copy).textContent;
         await navigator.clipboard.writeText(text);
         toast("提示词已复制到剪贴板！");
+      };
+    });
+    contentEl.querySelectorAll("[data-copy-cron]").forEach((btn) => {
+      btn.onclick = async () => {
+        await navigator.clipboard.writeText(btn.dataset.copyCron);
+        toast("Cron 表达式已复制：" + btn.dataset.copyCron);
       };
     });
   }
