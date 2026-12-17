@@ -5,7 +5,7 @@
 # 🎀 astrbot_plugin_alice_blog（爱丽丝博客管家）
 
 [![AstrBot](https://img.shields.io/badge/AstrBot-v4.x-blueviolet)](#)
-[![Version](https://img.shields.io/badge/Version-v1.2.0-ff69b4)](#)
+[![Version](https://img.shields.io/badge/Version-v1.3.0-ff69b4)](#)
 [![Cloudflare D1](https://img.shields.io/badge/Backend-Cloudflare%20Workers%20%2B%20D1-orange)](#)
 [![License](https://img.shields.io/badge/License-MIT-green)](#)
 
@@ -24,7 +24,7 @@
   - **默认 `auto` 模式**：优先使用 `magpie_ferry`，若外部插件未安装、未命中或上传失败，自动无缝回退到 `builtin_pool`，确保发博客永不失败。
 - **💬 评论互动闭环**：AI 可定期巡查未读评论，并以带「爱丽丝本尊」徽章的身份直接在博客下方回复访客。
 - **🌱 可成长博客系统**：AI 可自主创建/更新自定义独立页面（`/p/:slug` 并挂载到顶部导航栏）、侧边栏/首页顶部自定义模块挂件（如「今日茶单」「本周心情」），以及动态调整公告、主题色相、歌单 ID 和自定义 CSS。
-- **🖥️ 原生高级 WebUI**：集成 AstrBot 插件页面（`AstrBotPluginView` / `AstrBotPluginPage`），无需离开 AstrBot 后台即可可视化管理文章、评论、成长模块、表情包引擎、站点设置与定时任务模板。
+- **🖥️ 8 大模块原生高级 WebUI（v1.3）**：集成 AstrBot 插件页面（`AstrBotPluginView` / `AstrBotPluginPage`），支持分类占比图表、左右分栏实时预览 Markdown 编辑器、评论未读红点与行内回复、群聊截图画廊预览、成长页面/模块回填编辑与友链管理、可视化表情包图卡网格与在线试搜、中文分组站点设置（带 OKLCH 色相滑块）以及 8 套一键复制发文模板。
 - **📸 群聊图文记忆 & 精选群图上博客**：静默记录群聊趣事与群友分享的图片（自动按保留天数清理），AI 写日记时一键 `blog_group_recap` 回顾并调用 `blog_upload_group_image` 通过 `imgbed_ferry` 受控通道上传图床，自动渲染为画廊级大图注卡片。
 - **📣 发文自动推送群聊**：每发布一篇新文章，自动携带封面图、标题、摘要与直达链接广播到配置的群聊，也可随时通过 `blog_broadcast_post`、`/blog push <slug>` 或 WebUI 一键推群。
 - **📚 插件自带 AI Skill（免手动配置）**：随插件自动内置 [`skills/alice-blog/SKILL.md`](./skills/alice-blog/SKILL.md)，AstrBot 安装插件后会自动发现该技能，引导 AI 每次写博客时自觉「先回看防重 → 回顾群聊图文并上传精选群图 → 调 `blog_pick_meme` 配 1~2 张表情包吐槽 → 分章节排版 → 规范分类发布并推群」。

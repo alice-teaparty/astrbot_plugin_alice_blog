@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>爱丽丝博客管理面板</title>
   <link rel="icon" type="image/png" href="./logo.png" />
-  <link rel="stylesheet" href="./app.css" />
+  <link rel="stylesheet" href="./app.css?v=2" />
 </head>
 <body>
   <div class="ab-shell">
@@ -13,29 +13,72 @@
       <div class="ab-brand">
         <img class="ab-logo-img" src="./logo.png" alt="Alice Blog Logo" />
         <div>
-          <h1>爱丽丝博客管理面板</h1>
-          <p id="ab-conn-badge" class="ab-sub">正在连接博客后端…</p>
+          <div class="ab-title-row">
+            <h1>爱丽丝博客管理面板</h1>
+            <span class="ab-ver">v1.3</span>
+          </div>
+          <p id="ab-conn-badge" class="ab-sub"><i class="ab-status-dot"></i><span>正在连接博客后端…</span></p>
         </div>
       </div>
       <div class="ab-header-actions">
+        <button id="ab-btn-theme" class="ab-btn ab-btn-icon" type="button" title="切换浅色 / 暗黑模式">🌓</button>
         <a id="ab-visit-link" class="ab-btn" href="https://blog.aliceteaparty.top" target="_blank" rel="noopener">访问前台 ↗</a>
         <button id="ab-btn-refresh" class="ab-btn ab-btn-primary" type="button">刷新数据</button>
       </div>
     </header>
 
     <nav class="ab-tabs" id="ab-tabs">
-      <button class="ab-tab active" data-tab="overview">📊 概览与健康</button>
-      <button class="ab-tab" data-tab="posts">📝 文章管理</button>
-      <button class="ab-tab" data-tab="comments">💬 评论互动</button>
-      <button class="ab-tab" data-tab="growth">🌱 成长模块</button>
-      <button class="ab-tab" data-tab="memes">🎭 表情包引擎</button>
-      <button class="ab-tab" data-tab="settings">⚙️ 站点设置</button>
-      <button class="ab-tab" data-tab="cron">⏰ 发文节奏模板</button>
+      <button class="ab-tab active" data-tab="overview">
+        <svg class="ab-ico" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="9" rx="2"/><rect x="14" y="3" width="7" height="5" rx="2"/><rect x="14" y="12" width="7" height="9" rx="2"/><rect x="3" y="16" width="7" height="5" rx="2"/></svg>
+        概览与健康
+      </button>
+      <button class="ab-tab" data-tab="posts">
+        <svg class="ab-ico" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6M8 13h8M8 17h6"/></svg>
+        文章管理
+      </button>
+      <button class="ab-tab" data-tab="comments">
+        <svg class="ab-ico" viewBox="0 0 24 24"><path d="M21 12a8.5 8.5 0 0 1-8.5 8.5c-1.5 0-2.9-.4-4.1-1L3 21l1.5-5.4A8.5 8.5 0 1 1 21 12Z"/></svg>
+        评论互动
+        <span id="ab-unread-dot" class="ab-dot hidden">0</span>
+      </button>
+      <button class="ab-tab" data-tab="recap">
+        <svg class="ab-ico" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10.5" r="1.5"/><path d="m21 15-5-5L5 19"/></svg>
+        群聊记忆
+      </button>
+      <button class="ab-tab" data-tab="growth">
+        <svg class="ab-ico" viewBox="0 0 24 24"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9Z"/></svg>
+        成长与友链
+      </button>
+      <button class="ab-tab" data-tab="memes">
+        <svg class="ab-ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><circle cx="9" cy="10" r=".8" fill="currentColor"/><circle cx="15" cy="10" r=".8" fill="currentColor"/></svg>
+        表情包引擎
+      </button>
+      <button class="ab-tab" data-tab="settings">
+        <svg class="ab-ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09c-.66 0-1.25.4-1.51 1Z"/></svg>
+        站点设置
+      </button>
+      <button class="ab-tab" data-tab="cron">
+        <svg class="ab-ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+        发文节奏模板
+      </button>
     </nav>
 
     <main id="ab-content" class="ab-main"></main>
   </div>
+
+  <!-- 统一优雅模态框（彻底告别原生 prompt / confirm） -->
+  <div id="ab-modal" class="ab-modal hidden" role="dialog" aria-modal="true">
+    <div class="ab-modal-box">
+      <div class="ab-modal-head">
+        <h3 id="ab-modal-title">提示</h3>
+        <button id="ab-modal-close" class="ab-modal-x" type="button">✕</button>
+      </div>
+      <div id="ab-modal-body" class="ab-modal-body"></div>
+      <div id="ab-modal-foot" class="ab-modal-foot"></div>
+    </div>
+  </div>
+
   <div id="ab-toast" class="ab-toast"></div>
-  <script type="module" src="./app.js"></script>
+  <script type="module" src="./app.js?v=2"></script>
 </body>
 </html>

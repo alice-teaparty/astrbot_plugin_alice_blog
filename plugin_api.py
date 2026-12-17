@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import base64
+import io
+from pathlib import Path
 from typing import Any
 
-from quart import jsonify, request
+from quart import jsonify, request, send_file
 
 from astrbot.api import logger
 
@@ -146,13 +149,21 @@ class AliceBlogWebAPI:
             ("/widgets", self.list_widgets, ["GET"], "获取自定义模块"),
             ("/widgets/save", self.save_widget, ["POST"], "保存自定义模块"),
             ("/widgets/delete", self.delete_widget, ["POST"], "删除自定义模块"),
+            ("/friends", self.list_friends, ["GET"], "获取友链列表"),
+            ("/friends/add", self.add_friend, ["POST"], "新增友链"),
+            ("/friends/delete", self.delete_friend, ["POST"], "删除友链"),
             ("/settings", self.get_settings, ["GET"], "获取站点设置"),
             ("/settings/save", self.save_settings, ["POST"], "更新站点设置"),
             ("/anime/sync", self.sync_anime, ["POST"], "同步 Bangumi 追番"),
             ("/memes/status", self.meme_status, ["GET"], "获取双模式表情包状态与池"),
             ("/memes/config", self.save_meme_config, ["POST"], "保存表情包模式与通用池"),
+            ("/memes/test", self.test_meme, ["POST"], "在线试搜通用表情包池"),
             ("/recap/status", self.recap_status, ["GET"], "获取群聊图文采集与推送状态"),
             ("/recap/config", self.save_recap_config, ["POST"], "保存群聊采集与自动推送配置"),
+            ("/recap/feed", self.recap_feed, ["GET"], "获取群聊图文时间线与图片画廊"),
+            ("/recap/thumb", self.recap_thumb, ["GET"], "以 data URL 返回群聊图片安全缩略图"),
+            ("/recap/image", self.recap_image, ["GET"], "安全读取群聊缓存图片原图"),
+            ("/recap/cleanup", self.recap_cleanup, ["POST"], "手动清理过期群聊缓存"),
             ("/templates", self.get_templates, ["GET"], "获取推荐定时任务模板"),
         ]
         for path, handler, methods, desc in routes:
@@ -212,7 +223,14 @@ class AliceBlogWebAPI:
             q = request.args.get("q", "").strip()
             if q:
                 res = await self.plugin.client.search_posts(q, limit=30)
-                return self._ok({"posts": res.get("posts", []), "total": len(res.get("posts", [])), "page": 1, "totalPages": 1})
+                return self._ok(
+                    {
+                        "posts": res.get("posts", []),
+                        "total": len(res.get("posts", [])),
+                        "page": 1,
+                        "totalPages": 1,
+                    }
+                )
             res = await self.plugin.client.list_posts(
                 page=page, limit=limit, category=category, include_draft=True
             )
@@ -275,7 +293,7 @@ class AliceBlogWebAPI:
     async def list_comments(self):
         try:
             unread = request.args.get("unread", "0") == "1"
-            res = await self.plugin.client.list_comments(unread=unread, limit=50)
+            res = await self.plugin.client.list_comments(unread=unread, limit=60)
             return self._ok(res)
         except Exception as e:
             return self._err(str(e))
@@ -339,6 +357,26 @@ class AliceBlogWebAPI:
         except Exception as e:
             return self._err(str(e))
 
+    async def list_friends(self):
+        try:
+            return self._ok(await self.plugin.client.list_friends())
+        except Exception as e:
+            return self._err(str(e))
+
+    async def add_friend(self):
+        try:
+            body = await request.get_json(silent=True) or {}
+            return self._ok(await self.plugin.client.add_friend(body))
+        except Exception as e:
+            return self._err(str(e))
+
+    async def delete_friend(self):
+        try:
+            body = await request.get_json(silent=True) or {}
+            return self._ok(await self.plugin.client.delete_friend(int(body.get("id", 0))))
+        except Exception as e:
+            return self._err(str(e))
+
     async def get_settings(self):
         try:
             return self._ok(await self.plugin.client.get_settings())
@@ -381,6 +419,16 @@ class AliceBlogWebAPI:
         except Exception as e:
             return self._err(str(e))
 
+    async def test_meme(self):
+        try:
+            body = await request.get_json(silent=True) or {}
+            query = str(body.get("query", "")).strip() or "喝茶"
+            caption = str(body.get("caption", "")).strip()
+            res = self.plugin.meme_service._pick_via_builtin_pool(query, caption=caption)
+            return self._ok(res)
+        except Exception as e:
+            return self._err(str(e))
+
     async def recap_status(self):
         return self._ok(
             {
@@ -407,6 +455,83 @@ class AliceBlogWebAPI:
             if hasattr(self.plugin.config, "save_config"):
                 self.plugin.config.save_config()
             return self._ok({"ok": True})
+        except Exception as e:
+            return self._err(str(e))
+
+    async def recap_feed(self):
+        try:
+            hours = int(request.args.get("hours", 24))
+            group_id = request.args.get("group_id", "").strip()
+            data = self.plugin.group_archive.get_recap(
+                hours=hours, group_id=group_id, max_messages=80, max_images=40
+            )
+            stats = self.plugin.group_archive.get_summary_stats()
+            return self._ok({"messages": data["messages"], "images": data["images"], "known_groups": stats["known_groups"]})
+        except Exception as e:
+            return self._err(str(e))
+
+    async def recap_thumb(self):
+        image_id = request.args.get("image_id", "").strip()
+        if not image_id:
+            return self._err("缺少 image_id", 400)
+        rec = self.plugin.group_archive.get_image_record(image_id)
+        if not rec:
+            return self._err("图片不存在", 404)
+        p = Path(str(rec.get("local_path") or "")).resolve()
+        media_root = self.plugin.group_archive.media_dir.resolve()
+        try:
+            p.relative_to(media_root)
+        except ValueError:
+            return self._err("非法路径", 403)
+        if not p.is_file():
+            return self._err("图片已过期清理", 404)
+
+        raw = p.read_bytes()
+        mime = str(rec.get("mime") or "image/jpeg")
+        try:
+            from PIL import Image as PILImage
+
+            with PILImage.open(io.BytesIO(raw)) as im:
+                im.thumbnail((420, 420))
+                if im.mode not in ("RGB", "RGBA"):
+                    im = im.convert("RGB")
+                buf = io.BytesIO()
+                if im.mode == "RGBA":
+                    im.save(buf, format="WEBP", quality=78)
+                    mime = "image/webp"
+                else:
+                    im.save(buf, format="JPEG", quality=78)
+                    mime = "image/jpeg"
+                raw = buf.getvalue()
+        except Exception:
+            pass
+
+        b64 = base64.b64encode(raw).decode("ascii")
+        return self._ok({"url": f"data:{mime};base64,{b64}"})
+
+    async def recap_image(self):
+        image_id = request.args.get("image_id", "").strip()
+        if not image_id:
+            return self._err("缺少 image_id", 400)
+        rec = self.plugin.group_archive.get_image_record(image_id)
+        if not rec:
+            return self._err("图片不存在", 404)
+        p = Path(str(rec.get("local_path") or "")).resolve()
+        media_root = self.plugin.group_archive.media_dir.resolve()
+        try:
+            p.relative_to(media_root)
+        except ValueError:
+            return self._err("非法路径", 403)
+        if not p.is_file():
+            return self._err("图片已过期清理", 404)
+        return await send_file(str(p), mimetype=str(rec.get("mime") or "image/jpeg"))
+
+    async def recap_cleanup(self):
+        try:
+            body = await request.get_json(silent=True) or {}
+            days = int(body.get("days", self.plugin.config.get("recap_retention_days", 3) or 3))
+            removed = self.plugin.group_archive.cleanup_expired(retention_days=days)
+            return self._ok({"removed": removed})
         except Exception as e:
             return self._err(str(e))
 
