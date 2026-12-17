@@ -16,6 +16,35 @@
   let blogUrl = "https://blog.aliceteaparty.top";
   const CATEGORIES = ["日常日记", "晚间茶会", "ACG杂谈", "游戏随笔", "奇思妙想", "技术折腾"];
 
+  // --- 沙盒 iframe 安全封装（AstrBot 插件页在无 allow-same-origin 的 sandbox iframe 中运行，直调 localStorage 会抛 SecurityError） ---
+  function safeGetStorage(key) {
+    try { return window.localStorage.getItem(key); } catch { return null; }
+  }
+  function safeSetStorage(key, val) {
+    try { window.localStorage.setItem(key, val); } catch {}
+  }
+  async function copyText(text) {
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(text);
+        return true;
+      }
+    } catch {}
+    try {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      ta.remove();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   // --- 主题跟随宿主（支持 AstrBot data-theme="dark"） / 手动切换 ---
   function getBridge() {
     return window.AstrBotPluginView || window.AstrBotPluginPage || null;
@@ -23,9 +52,9 @@
   function applyTheme(dark, persist = true) {
     document.documentElement.classList.toggle("dark", Boolean(dark));
     document.documentElement.classList.toggle("light", !dark);
-    if (persist) localStorage.setItem("ab_webui_dark", dark ? "1" : "0");
+    if (persist) safeSetStorage("ab_webui_dark", dark ? "1" : "0");
   }
-  const savedTheme = localStorage.getItem("ab_webui_dark");
+  const savedTheme = safeGetStorage("ab_webui_dark");
   if (savedTheme === "1") {
     applyTheme(true, false);
   } else if (savedTheme === "0") {
@@ -40,6 +69,14 @@
   document.getElementById("ab-btn-theme").onclick = () => {
     applyTheme(!document.documentElement.classList.contains("dark"), true);
   };
+  // 监听 AstrBot 宿主后续动态推送的主题变化
+  try {
+    getBridge()?.onContextChange?.((ctx) => {
+      if (typeof ctx?.isDark === "boolean" && safeGetStorage("ab_webui_dark") === null) {
+        applyTheme(ctx.isDark, false);
+      }
+    });
+  } catch {}
 
   async function waitForBridge(timeoutMs = 1200) {
     const start = Date.now();
@@ -119,7 +156,7 @@
     } else {
       const qs = new URLSearchParams(params).toString();
       const url = `${PLUGIN_PREFIX}/${ep.replace(/^\/+/, "")}${qs ? "?" + qs : ""}`;
-      const token = localStorage.getItem("token") || "";
+      const token = safeGetStorage("token") || "";
       const r = await fetch(url, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
       res = await r.json();
     }
@@ -134,7 +171,7 @@
       res = await bridge.apiPost(ep, body);
     } else {
       const url = `${PLUGIN_PREFIX}/${ep.replace(/^\/+/, "")}`;
-      const token = localStorage.getItem("token") || "";
+      const token = safeGetStorage("token") || "";
       const r = await fetch(url, {
         method: "POST",
         headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
@@ -725,7 +762,7 @@
     };
     contentEl.querySelectorAll("[data-copy-id]").forEach((btn) => {
       btn.onclick = async () => {
-        await navigator.clipboard.writeText(btn.dataset.copyId);
+        await copyText(btn.dataset.copyId);
         toast("已复制 image_id：" + btn.dataset.copyId);
       };
     });
@@ -1295,13 +1332,13 @@
     </div>`;
     contentEl.querySelectorAll("[data-copy]").forEach((btn) => {
       btn.onclick = async () => {
-        await navigator.clipboard.writeText(document.getElementById(btn.dataset.copy).textContent);
+        await copyText(document.getElementById(btn.dataset.copy).textContent);
         toast("提示词已复制到剪贴板！");
       };
     });
     contentEl.querySelectorAll("[data-copy-cron]").forEach((btn) => {
       btn.onclick = async () => {
-        await navigator.clipboard.writeText(btn.dataset.copyCron);
+        await copyText(btn.dataset.copyCron);
         toast("Cron 表达式已复制：" + btn.dataset.copyCron);
       };
     });
