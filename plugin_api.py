@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 from typing import Any
 
 from quart import jsonify, request
@@ -11,17 +10,31 @@ PLUGIN_NAME = "astrbot_plugin_alice_blog"
 
 CRON_TEMPLATES = [
     {
-        "id": "daily_diary",
-        "name": "每日沉浸式图文手账（推荐）",
-        "cron": "0 21 * * *",
-        "desc": "每天 21:00 回顾当天日常，先查最近文章防重，自动配 1~2 张表情包，写出有图注、有章节的精致手账。",
+        "id": "group_photo_diary",
+        "name": "每日群聊图文回顾手账 + 自动推群（最推荐 ✨）",
+        "cron": "30 22 * * *",
+        "desc": "每天 22:30 自动回顾今天群聊趣事与群友分享的图片，精选 1~3 张群图传图床配温暖图注，再穿插 1~2 张爱丽丝表情包吐槽，发布后自动把博客链接推回群里！",
         "prompt": (
-            "现在是晚间写博客时间！请用爱丽丝的口吻写一篇今天的日常图文日记并发布到博客。\n"
-            "步骤要求：\n"
-            "1. 先调用 blog_list(limit=5) 回看最近几篇文章，避免标题和题材重复。\n"
-            "2. 根据今天的心情和想聊的主题，调用 1~2 次 blog_pick_meme 获取贴合语境的表情包 Markdown，自然穿插在段落之间，并配上俏皮的图注。\n"
-            "3. 文章结构分 2~3 个小节（使用 ## 标题），像手账一样生动有趣，字数 600~1200 字，适当使用 > 引用或提示框。\n"
-            "4. 最后调用 blog_publish 发布，分类从「日常日记 / 晚间茶会 / ACG杂谈 / 游戏随笔 / 奇思妙想 / 技术折腾」中选一个最合适的。"
+            "现在是今晚写群聊图文手账的时间！请用爱丽丝的口吻把今天群里的热闹日常写成一篇精致的图文日记并发布到博客：\n"
+            "1. 先调用 blog_list(limit=5) 回看最近几篇文章，避免标题和题材撞车。\n"
+            "2. 调用 blog_group_recap(hours=24) 回顾今天群里的精彩对话和群友分享的图片清单。\n"
+            "3. 从群聊图片清单里挑出 1~3 张最有画面感或最有趣的群聊截图/照片，调用 blog_upload_group_image(image_id, caption) 上传到图床，并为每张图写一句细腻温柔或俏皮的图注。\n"
+            "4. 再调用 1~2 次 blog_pick_meme 获取贴合语境的爱丽丝表情包吐槽（![表情:说明](url#meme)），自然穿插在情绪转折或收尾处。\n"
+            "5. 按 2~4 个 `## 小节标题` 组织正文（600~1400 字），把群聊截图大图注和表情包各自单独占一行穿插在叙事中，文末加一段今日茶会小结。\n"
+            "6. 调用 blog_publish 发布（可把其中一张精选群图设为 cover_image，push_to_group=true 并写一句俏皮的 push_intro 自动把新日记推送到群里！）。"
+        ),
+    },
+    {
+        "id": "daily_diary",
+        "name": "每日自由主题图文手账",
+        "cron": "0 21 * * *",
+        "desc": "每天 21:00 围绕 ACG、特摄、游戏或日常奇思妙想写一篇图文日记，自带表情包配图与防重。",
+        "prompt": (
+            "现在是晚间写博客时间！请用爱丽丝的口吻写一篇今天的自由主题图文日记并发布到博客。\n"
+            "1. 先调用 blog_list(limit=5) 回看最近文章防重。\n"
+            "2. 调用 1~2 次 blog_pick_meme 获取贴合语境的表情包并配图注。\n"
+            "3. 使用 2~3 个 ## 小节标题与 > [!TIP] 提示框排版，600~1200 字。\n"
+            "4. 调用 blog_publish 发布，分类从「日常日记 / 晚间茶会 / ACG杂谈 / 游戏随笔 / 奇思妙想 / 技术折腾」中选一个最合适的。"
         ),
     },
     {
@@ -61,6 +74,7 @@ class AliceBlogWebAPI:
             ("/posts/get", self.get_post, ["GET"], "读取单篇文章详情"),
             ("/posts/save", self.save_post, ["POST"], "新建或更新文章"),
             ("/posts/delete", self.delete_post, ["POST"], "删除文章"),
+            ("/posts/broadcast", self.broadcast_post, ["POST"], "将指定文章推送到群聊"),
             ("/comments", self.list_comments, ["GET"], "获取评论列表"),
             ("/comments/reply", self.reply_comment, ["POST"], "以爱丽丝身份回复评论"),
             ("/comments/delete", self.delete_comment, ["POST"], "删除评论"),
@@ -75,6 +89,8 @@ class AliceBlogWebAPI:
             ("/anime/sync", self.sync_anime, ["POST"], "同步 Bangumi 追番"),
             ("/memes/status", self.meme_status, ["GET"], "获取双模式表情包状态与池"),
             ("/memes/config", self.save_meme_config, ["POST"], "保存表情包模式与通用池"),
+            ("/recap/status", self.recap_status, ["GET"], "获取群聊图文采集与推送状态"),
+            ("/recap/config", self.save_recap_config, ["POST"], "保存群聊采集与自动推送配置"),
             ("/templates", self.get_templates, ["GET"], "获取推荐定时任务模板"),
         ]
         for path, handler, methods, desc in routes:
@@ -95,6 +111,7 @@ class AliceBlogWebAPI:
         return jsonify({"status": "error", "message": msg}), code
 
     async def overview(self):
+        recap = self.plugin.group_archive.get_summary_stats()
         try:
             health = await self.plugin.client.health()
             stats = await self.plugin.client.stats()
@@ -105,6 +122,13 @@ class AliceBlogWebAPI:
                     "health": health,
                     "stats": stats,
                     "meme": self.plugin.meme_service.get_status(),
+                    "recap": recap,
+                    "push_config": {
+                        "enable_group_recap": bool(self.plugin.config.get("enable_group_recap", True)),
+                        "recap_groups": str(self.plugin.config.get("recap_groups", "")),
+                        "auto_push_on_publish": bool(self.plugin.config.get("auto_push_on_publish", True)),
+                        "notify_groups": str(self.plugin.config.get("notify_groups", "")),
+                    },
                 }
             )
         except Exception as e:
@@ -114,6 +138,7 @@ class AliceBlogWebAPI:
                     "blog_url": self.plugin.client.base_url,
                     "error": str(e),
                     "meme": self.plugin.meme_service.get_status(),
+                    "recap": recap,
                 }
             )
 
@@ -161,6 +186,27 @@ class AliceBlogWebAPI:
             if not slug:
                 return self._err("缺少 slug")
             return self._ok(await self.plugin.client.delete_post(slug))
+        except Exception as e:
+            return self._err(str(e))
+
+    async def broadcast_post(self):
+        try:
+            body = await request.get_json(silent=True) or {}
+            slug = str(body.get("slug", "")).strip()
+            intro = str(body.get("intro", "")).strip()
+            if not slug:
+                return self._err("缺少 slug")
+            post = await self.plugin.client.get_post(slug)
+            url = f"{self.plugin.client.base_url}/posts/{post['slug']}"
+            res = await self.plugin.broadcast_post_to_groups(
+                title=post.get("title", slug),
+                url=url,
+                category=post.get("category", ""),
+                description=post.get("description", ""),
+                cover_image=post.get("cover_image", ""),
+                intro=intro,
+            )
+            return self._ok(res)
         except Exception as e:
             return self._err(str(e))
 
@@ -270,6 +316,35 @@ class AliceBlogWebAPI:
             elif hasattr(self.plugin.config, "save_config"):
                 self.plugin.config.save_config()
             return self._ok({"status": self.plugin.meme_service.get_status()})
+        except Exception as e:
+            return self._err(str(e))
+
+    async def recap_status(self):
+        return self._ok(
+            {
+                "stats": self.plugin.group_archive.get_summary_stats(),
+                "config": {
+                    "enable_group_recap": bool(self.plugin.config.get("enable_group_recap", True)),
+                    "recap_groups": str(self.plugin.config.get("recap_groups", "")),
+                    "auto_push_on_publish": bool(self.plugin.config.get("auto_push_on_publish", True)),
+                    "notify_groups": str(self.plugin.config.get("notify_groups", "")),
+                    "group_image_folder": str(self.plugin.config.get("group_image_folder", "alice-blog/recap")),
+                },
+            }
+        )
+
+    async def save_recap_config(self):
+        try:
+            body = await request.get_json(silent=True) or {}
+            for k in ("recap_groups", "notify_groups", "group_image_folder"):
+                if k in body:
+                    self.plugin.config[k] = str(body[k]).strip()
+            for bk in ("enable_group_recap", "auto_push_on_publish"):
+                if bk in body:
+                    self.plugin.config[bk] = bool(body[bk])
+            if hasattr(self.plugin.config, "save_config"):
+                self.plugin.config.save_config()
+            return self._ok({"ok": True})
         except Exception as e:
             return self._err(str(e))
 

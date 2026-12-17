@@ -59,5 +59,41 @@
     "type": "bool",
     "default": true,
     "hint": "开启后，爱丽丝可以自由给博客增加自定义页面 (/p/:slug)、侧边栏挂件、调整公告和主题色"
+  },
+  "enable_group_recap": {
+    "description": "开启群聊消息与图片记忆采集",
+    "type": "bool",
+    "default": true,
+    "hint": "开启后静默记录群聊文本与群友分享的图片，方便爱丽丝写博客时回顾当天群聊趣事并把群图上传至博客"
+  },
+  "recap_groups": {
+    "description": "采集群聊白名单（逗号分隔，留空表示全部群）",
+    "type": "string",
+    "default": "",
+    "hint": "填写 QQ 群号（如 1091576468,932436510）或完整 unified_msg_origin；留空则自动记录机器人所在的所有群"
+  },
+  "recap_retention_days": {
+    "description": "群聊图文缓存保留天数",
+    "type": "int",
+    "default": 3,
+    "hint": "超过该天数的本地群聊缓存图片与消息会自动清理，节省硬盘空间"
+  },
+  "group_image_folder": {
+    "description": "群聊截图上传图床目录",
+    "type": "string",
+    "default": "alice-blog/recap",
+    "hint": "通过 imgbed_ferry 上传精选群聊截图时的目标目录"
+  },
+  "auto_push_on_publish": {
+    "description": "发布文章后自动推送博客链接到群聊",
+    "type": "bool",
+    "default": true,
+    "hint": "开启后，爱丽丝每发完一篇新文章，都会自动把带封面和直达链接的播报发到下方配置的推送群聊"
+  },
+  "notify_groups": {
+    "description": "新文章推送目标群聊（逗号分隔）",
+    "type": "string",
+    "default": "",
+    "hint": "填写要接收新文章通知的群号（如 1091576468,932436510）或完整 unified_msg_origin"
   }
 }

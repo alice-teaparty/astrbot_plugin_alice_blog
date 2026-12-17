@@ -1,13 +1,15 @@
 from __future__ import annotations
 
-import json
+import time
 from typing import Any
 
 from astrbot.api import AstrBotConfig, logger
-from astrbot.api.event import AstrMessageEvent, filter
+from astrbot.api.event import AstrMessageEvent, MessageChain, filter
+from astrbot.api.message_components import Image, Plain
 from astrbot.api.star import Context, Star, register
 
 from .blog_client import AliceBlogClient
+from .group_archive import GroupArchiveStore
 from .meme_service import MemeService
 from .plugin_api import AliceBlogWebAPI
 
@@ -15,8 +17,8 @@ from .plugin_api import AliceBlogWebAPI
 @register(
     "astrbot_plugin_alice_blog",
     "alice-teaparty",
-    "爱丽丝动态博客全能管家（0.2秒直发、回看防重、双模式表情包配图、评论互动、自定义模块成长与高级 WebUI）",
-    "1.0.0",
+    "爱丽丝动态博客全能管家（0.2秒直发、群聊图文记忆与传图、发文自动群推送、双模式表情包配图、评论互动、自定义模块成长与高级 WebUI）",
+    "1.1.0",
     "https://github.com/alice-teaparty/astrbot_plugin_alice_blog",
 )
 class AliceBlogPlugin(Star):
@@ -28,10 +30,13 @@ class AliceBlogPlugin(Star):
             api_key=str(config.get("api_key", "")),
         )
         self.meme_service = MemeService(context, config)
+        self.group_archive = GroupArchiveStore()
+        self._last_cleanup_ts = 0.0
         self.web_api = AliceBlogWebAPI(self)
         self.web_api.register()
         logger.info(
-            f"[alice_blog] 插件已加载 -> {self.client.base_url} (meme_mode={config.get('meme_mode', 'auto')})"
+            f"[alice_blog] 插件 v1.1.0 已加载 -> {self.client.base_url} "
+            f"(meme_mode={config.get('meme_mode', 'auto')}, group_recap={config.get('enable_group_recap', True)})"
         )
 
     def _allowed_categories(self) -> list[str]:
@@ -50,6 +55,244 @@ class AliceBlogPlugin(Star):
             return cat
         return str(self.config.get("default_category", "日常日记")).strip() or "日常日记"
 
+    def _parse_csv(self, key: str) -> list[str]:
+        raw = str(self.config.get(key, "") or "")
+        return [x.strip() for x in raw.replace("，", ",").replace("\n", ",").split(",") if x.strip()]
+
+    # ==================== 群聊图文静默采集器 ====================
+
+    @filter.event_message_type(filter.EventMessageType.GROUP_MESSAGE)
+    async def on_group_message_archive(self, event: AstrMessageEvent):
+        if not self.config.get("enable_group_recap", True):
+            return
+        try:
+            allowed_list = self._parse_csv("recap_groups")
+            allowed_set = set(allowed_list) if allowed_list else None
+            await self.group_archive.record_group_event(
+                event,
+                allowed_groups=allowed_set,
+                save_images=True,
+            )
+            now = time.time()
+            if now - self._last_cleanup_ts > 21600:
+                self._last_cleanup_ts = now
+                days = int(self.config.get("recap_retention_days", 3) or 3)
+                self.group_archive.cleanup_expired(retention_days=days)
+        except Exception as e:
+            logger.debug(f"[alice_blog] 群聊采集异常: {e}")
+
+    # ==================== 群聊文章推送能力 ====================
+
+    async def broadcast_post_to_groups(
+        self,
+        *,
+        title: str,
+        url: str,
+        category: str = "",
+        description: str = "",
+        cover_image: str = "",
+        intro: str = "",
+        target_groups: list[str] | None = None,
+    ) -> dict[str, Any]:
+        targets = target_groups if target_groups is not None else self._parse_csv("notify_groups")
+        if not targets:
+            return {"sent": [], "failed": [], "skipped": "未配置推送目标群聊 (notify_groups)"}
+
+        header = intro.strip() or "🎀 爱丽丝的茶会刚刚更新了一篇新日记，快来喝茶围观吧！"
+        lines = [header, "", f"📖 《{title}》"]
+        if category:
+            lines.append(f"🏷️ 分类：{category}")
+        if description:
+            short_desc = description.strip().replace("\n", " ")[:110]
+            lines.append(f"📝 {short_desc}")
+        lines.append(f"🔗 {url}")
+        text_msg = "\n".join(lines)
+
+        sent: list[str] = []
+        failed: list[dict[str, str]] = []
+        for g in targets:
+            umo = self.group_archive.resolve_umo_for_group(g)
+            if not umo:
+                continue
+            try:
+                comps: list[Any] = []
+                if cover_image and cover_image.startswith(("http://", "https://")):
+                    comps.append(Image.fromURL(cover_image))
+                comps.append(Plain(text_msg))
+                await self.context.send_message(umo, MessageChain(comps))
+                sent.append(umo)
+            except Exception as e:
+                # 若带图发送失败，回退纯文本链接再试一次
+                try:
+                    await self.context.send_message(umo, MessageChain([Plain(text_msg)]))
+                    sent.append(umo)
+                except Exception as e2:
+                    failed.append({"target": umo, "error": str(e2 or e)})
+        return {"sent": sent, "failed": failed}
+
+    # ==================== LLM 工具：群聊图文回顾 & 群图传图床 ====================
+
+    @filter.llm_tool(name="blog_group_recap")
+    async def tool_blog_group_recap(
+        self,
+        event: AstrMessageEvent,
+        hours: int = 24,
+        group_id: str = "",
+        max_messages: int = 80,
+    ) -> str:
+        """回顾最近群聊的精彩对话记录以及群友分享的图片清单（包含每张图的 image_id、发送者、时间和上下文），方便写成图文并茂的群聊回顾日记！
+
+        Args:
+            hours(number): 回顾最近多少小时的群聊记录，默认 24 小时（最大 168）
+            group_id(string): 指定群号（留空则优先回顾当前所在群；私聊或定时任务未指定时回顾所有已采集群）
+            max_messages(number): 最多返回多少条群消息，默认 80
+        """
+        gid = group_id.strip()
+        if not gid and hasattr(event, "get_group_id"):
+            cur_gid = str(event.get_group_id() or "").strip()
+            # 仅当当前群有记录时才默认限当前群，否则展示所有已采集群
+            if cur_gid:
+                test = self.group_archive.get_recap(hours=int(hours), group_id=cur_gid, max_messages=1, max_images=1)
+                if test["messages"] or test["images"]:
+                    gid = cur_gid
+
+        recap = self.group_archive.get_recap(
+            hours=int(hours),
+            group_id=gid,
+            max_messages=min(150, max(10, int(max_messages))),
+            max_images=30,
+        )
+        msgs = recap["messages"]
+        imgs = recap["images"]
+        if not msgs and not imgs:
+            return f"最近 {hours} 小时内暂无采集到的群聊消息或图片记录。"
+
+        out: list[str] = [
+            f"=== 最近 {hours} 小时群聊回顾（消息 {len(msgs)} 条，群聊图片 {len(imgs)} 张）===",
+        ]
+        if imgs:
+            out.append("\n【群聊图片清单】（如需放进博客，挑出有意思的调用 blog_upload_group_image(image_id, caption) 即可上传到图床）")
+            for im in imgs:
+                ctx = f" | 附言：{im['context_text']}" if im.get("context_text") else ""
+                uploaded = f" | 已上传：{im['uploaded_url']}" if im.get("uploaded_url") else ""
+                out.append(
+                    f"- [{im['image_id']}] {im['created_at'][5:16]} 群{im['group_id']} {im['sender_name']} 发了一张图{ctx}{uploaded}"
+                )
+        if msgs:
+            out.append("\n【群聊对话摘录】")
+            for m in msgs:
+                out.append(
+                    f"[{m['created_at'][11:16]} 群{m['group_id']}] {m['sender_name']}: {m['text']}"
+                )
+        return "\n".join(out)
+
+    @filter.llm_tool(name="blog_upload_group_image")
+    async def tool_blog_upload_group_image(
+        self,
+        event: AstrMessageEvent,
+        image_id: str,
+        caption: str = "",
+    ) -> str:
+        """将群聊回顾中选中的某张群聊截图/照片（通过 blog_group_recap 获取的 image_id）安全上传到图床，返回可直接插入博客正文的画廊图注 Markdown（![温暖图注](url)）。
+
+        Args:
+            image_id(string): 群聊图片编号，例如 img_1217_214200_a1b2
+            caption(string): 你为这张群聊图片写的细腻、有画面感的图注文字（将优雅居中显示在博客图片下方）
+        """
+        rec = self.group_archive.get_image_record(image_id)
+        if not rec:
+            return f"未找到编号为 {image_id} 的群聊图片，请先调用 blog_group_recap 查看可用 image_id。"
+
+        final_caption = (
+            caption.strip()
+            or f"{rec.get('sender_name', '群友')} 在群里分享的画面"
+        )
+
+        # 若已上传过直接复用图床链接，避免重复上传
+        if rec.get("uploaded_url"):
+            url = rec["uploaded_url"]
+            return (
+                f"群聊图片已就绪（复用已上传链接）！\n"
+                f"URL: {url}\n"
+                f"请直接把下面这行 Markdown 单独占一行插入博客正文：\n"
+                f"![{final_caption}]({url})"
+            )
+
+        ferry = self.meme_service._get_plugin_instance("astrbot_plugin_imgbed_ferry")
+        if not ferry or not hasattr(ferry, "upload_asset"):
+            return "未检测到 astrbot_plugin_imgbed_ferry 插件，无法将群聊图片上传至图床。"
+
+        handle = self.group_archive.build_asset_handle(rec)
+        if not handle:
+            return f"本地缓存图片已过期或不存在（{image_id}）。"
+
+        try:
+            folder = str(self.config.get("group_image_folder") or "alice-blog/recap").strip()
+            compress = bool(self.config.get("imgbed_compress", True))
+            res = await ferry.upload_asset(
+                event,
+                handle,
+                folder=folder,
+                compress=compress,
+                output_format="url",
+            )
+            if not isinstance(res, dict) or not res.get("success"):
+                err = res.get("error") if isinstance(res, dict) else "未知错误"
+                return (
+                    f"上传群聊图片失败：{err}\n"
+                    f"（提示：请确认 imgbed_ferry 的 integration.allowed_asset_sources 已包含 astrbot_plugin_alice_blog）"
+                )
+            url = str(res.get("url") or "").strip()
+            if not url:
+                return "图床返回了空 URL。"
+            self.group_archive.mark_image_uploaded(image_id, url)
+            return (
+                f"群聊图片上传图床成功！\n"
+                f"URL: {url}\n"
+                f"请直接把下面这行 Markdown 单独占一行插入博客正文：\n"
+                f"![{final_caption}]({url})"
+            )
+        except Exception as e:
+            return f"上传群聊图片异常：{e}"
+
+    @filter.llm_tool(name="blog_broadcast_post")
+    async def tool_blog_broadcast_post(
+        self,
+        event: AstrMessageEvent,
+        slug: str,
+        intro: str = "",
+        target_groups: str = "",
+    ) -> str:
+        """把一篇已发布的博客文章（含封面图、标题、摘要与直达链接）主动推送广播到指定群聊。
+
+        Args:
+            slug(string): 要推送的文章 slug
+            intro(string): 爱丽丝在群里吆喝大家看博客的开场白（可选）
+            target_groups(string): 指定目标群号，多个用逗号分隔（留空则推送到插件配置的 notify_groups）
+        """
+        try:
+            post = await self.client.get_post(slug.strip())
+            url = f"{self.client.base_url}/posts/{post['slug']}"
+            groups = (
+                [x.strip() for x in target_groups.replace("，", ",").split(",") if x.strip()]
+                if target_groups.strip()
+                else None
+            )
+            res = await self.broadcast_post_to_groups(
+                title=post.get("title", slug),
+                url=url,
+                category=post.get("category", ""),
+                description=post.get("description", ""),
+                cover_image=post.get("cover_image", ""),
+                intro=intro,
+                target_groups=groups,
+            )
+            if res.get("skipped"):
+                return f"未推送：{res['skipped']}"
+            return f"推送完成！成功发送到 {len(res['sent'])} 个群聊，失败 {len(res['failed'])} 个。"
+        except Exception as e:
+            return f"推送文章失败：{e}"
+
     # ==================== LLM 工具：发文章 / 回看 / 管理 ====================
 
     @filter.llm_tool(name="blog_publish")
@@ -64,28 +307,33 @@ class AliceBlogPlugin(Star):
         cover_image: str = "",
         mood: str = "",
         weather: str = "",
+        push_to_group: bool = True,
+        push_intro: str = "",
     ) -> str:
-        """发布一篇新文章到爱丽丝的博客（约 0.2 秒直接上线，无需 Git 提交）。支持图文手账格式：普通配图用 ![图注说明](图片URL)，表情包轻巧贴纸用 ![表情:说明](表情URL#meme)。
+        """发布一篇新文章到爱丽丝的博客（约 0.2 秒直接上线，并可自动把文章链接与封面推送到群聊）。支持画廊大图注 ![温暖说明](url) 与表情包贴纸 ![表情:吐槽](url#meme)。
 
         Args:
             title(string): 文章标题，简洁有画面感
-            content(string): Markdown 正文，支持 ## 章节标题、图注卡片、> [!TIP] 提示框等
+            content(string): Markdown 正文，支持 ## 章节标题、群聊截图大图注、表情包贴纸、> [!TIP] 提示框等
             category(string): 分类，可选：日常日记、晚间茶会、ACG杂谈、游戏随笔、奇思妙想、技术折腾
-            tags(string): 标签，用逗号分隔，最多 5 个，例如 "茶会,光美,周末"
+            tags(string): 标签，用逗号分隔，最多 5 个，例如 "茶会,群聊日记,周末"
             description(string): 一句话摘要（可选，留空自动提取）
-            cover_image(string): 封面图 URL（可选）
+            cover_image(string): 封面图 URL（可选，可放精选群聊图或表情包 URL）
             mood(string): 今日心情标签（可选，例如 "开心"、"悠闲"、"微醺"）
             weather(string): 今日天气（可选，例如 "晴"、"小雨"）
+            push_to_group(boolean): 发布成功后是否自动推送博客链接到配置的群聊（默认 true）
+            push_intro(string): 推送到群聊时的爱丽丝专属开场吆喝语（可选）
         """
         if not self.config.get("enable_llm_tools", True):
             return "博客 AI 工具已在配置中关闭。"
         try:
             tag_list = [t.strip().lstrip("#") for t in tags.replace("，", ",").split(",") if t.strip()][:5]
+            norm_cat = self._normalize_category(category)
             res = await self.client.create_post(
                 {
                     "title": title.strip(),
                     "content": content.strip(),
-                    "category": self._normalize_category(category),
+                    "category": norm_cat,
                     "tags": tag_list,
                     "description": description.strip(),
                     "cover_image": cover_image.strip(),
@@ -93,12 +341,26 @@ class AliceBlogPlugin(Star):
                     "weather": weather.strip(),
                 }
             )
+            post_url = res.get("url", f"{self.client.base_url}/posts/{res.get('slug', '')}")
+            push_note = ""
+            if push_to_group and self.config.get("auto_push_on_publish", True):
+                b_res = await self.broadcast_post_to_groups(
+                    title=title.strip(),
+                    url=post_url,
+                    category=norm_cat,
+                    description=description.strip(),
+                    cover_image=cover_image.strip(),
+                    intro=push_intro,
+                )
+                if b_res.get("sent"):
+                    push_note = f"\n- 群聊推送：已自动推送到 {len(b_res['sent'])} 个群聊"
             return (
                 f"发布成功！\n"
                 f"- 标题：{title}\n"
-                f"- 链接：{res.get('url')}\n"
+                f"- 链接：{post_url}\n"
                 f"- Slug：{res.get('slug')}\n"
                 f"- 字数：{res.get('word_count')} 字（约 {res.get('reading_time')} 分钟阅读）"
+                f"{push_note}"
             )
         except Exception as e:
             return f"发布失败：{e}"
@@ -236,6 +498,7 @@ class AliceBlogPlugin(Star):
         try:
             s = await self.client.stats()
             cats = ", ".join(f"{c['name']}({c['count']})" for c in s.get("categories", []))
+            gstat = self.group_archive.get_summary_stats()
             return (
                 f"博客统计：\n"
                 f"- 已发布文章：{s.get('postCount', 0)} 篇（累计 {s.get('totalWords', 0)} 字）\n"
@@ -243,6 +506,7 @@ class AliceBlogPlugin(Star):
                 f"- 评论总数：{s.get('commentCount', 0)} 条（其中未回复：{s.get('unreadComments', 0)} 条）\n"
                 f"- 自定义页面：{s.get('customPages', 0)} 个 | 自定义模块：{s.get('customWidgets', 0)} 个\n"
                 f"- 茶会运行天数：{s.get('runDays', 1)} 天\n"
+                f"- 近24h群聊记忆：{gstat['messages_24h']} 条消息 / {gstat['images_24h']} 张群图\n"
                 f"- 分类分布：{cats}"
             )
         except Exception as e:
@@ -457,7 +721,7 @@ class AliceBlogPlugin(Star):
 
     @filter.command("blog")
     async def cmd_blog(self, event: AstrMessageEvent, sub: str = "stats", arg: str = ""):
-        """爱丽丝博客快捷指令：/blog stats | /blog list | /blog comments | /blog sync | /blog meme <关键词>"""
+        """爱丽丝博客快捷指令：/blog stats | list | comments | sync | meme <词> | recap | push <slug>"""
         sub = (sub or "stats").strip().lower()
         if sub == "stats":
             yield event.plain_result(await self.tool_blog_stats(event))
@@ -474,12 +738,24 @@ class AliceBlogPlugin(Star):
         elif sub == "meme":
             q = arg.strip() or "喝茶"
             yield event.plain_result(await self.tool_blog_pick_meme(event, query=q))
+        elif sub == "recap":
+            gstat = self.group_archive.get_summary_stats()
+            yield event.plain_result(
+                f"近 24 小时群聊记忆统计：\n"
+                f"- 文本消息：{gstat['messages_24h']} 条\n"
+                f"- 采集群图：{gstat['images_24h']} 张\n"
+                f"- 已知群聊：{', '.join(gstat['known_groups']) or '暂无'}"
+            )
+        elif sub == "push" and arg.strip():
+            yield event.plain_result(await self.tool_blog_broadcast_post(event, slug=arg.strip()))
         else:
             yield event.plain_result(
                 "爱丽丝博客指令：\n"
-                "/blog stats - 查看博客统计\n"
+                "/blog stats - 查看博客与群聊记忆统计\n"
                 "/blog list - 查看最近文章\n"
                 "/blog comments - 查看未读评论\n"
                 "/blog sync - 同步 Bangumi 追番\n"
-                "/blog meme <关键词> - 测试挑选并上传表情包"
+                "/blog meme <关键词> - 测试挑选并上传表情包\n"
+                "/blog recap - 查看近 24h 群聊图文采集状态\n"
+                "/blog push <slug> - 将指定文章推送到群聊"
             )

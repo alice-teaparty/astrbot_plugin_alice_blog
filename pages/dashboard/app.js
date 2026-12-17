@@ -112,14 +112,38 @@
     connBadge.textContent = `已连接 · ${blogUrl}`;
     const s = d.stats || {};
     const m = d.meme || {};
+    const rc = d.recap || {};
+    const pc = d.push_config || {};
     contentEl.innerHTML = `
       <div class="ab-stats">
         <div class="ab-stat"><b>${s.postCount ?? 0}</b><span>已发布文章</span></div>
         <div class="ab-stat"><b>${s.totalWords ?? 0}</b><span>累计字数</span></div>
         <div class="ab-stat"><b>${s.totalViews ?? 0}</b><span>累计阅读</span></div>
         <div class="ab-stat"><b>${s.unreadComments ?? 0}</b><span>待回复评论</span></div>
-        <div class="ab-stat"><b>${s.customPages ?? 0} / ${s.customWidgets ?? 0}</b><span>自定义页面 / 模块</span></div>
+        <div class="ab-stat"><b>${rc.messages_24h ?? 0} / ${rc.images_24h ?? 0}</b><span>24h 群聊消息 / 群图</span></div>
         <div class="ab-stat"><b>${s.runDays ?? 1} 天</b><span>茶会运行</span></div>
+      </div>
+      <div class="ab-card">
+        <h3>📸 群聊图文记忆 & 发文自动推群配置</h3>
+        <div class="ab-row" style="margin-bottom:10px">
+          <span class="ab-badge ok">近24h采集：${rc.messages_24h ?? 0} 条消息 · ${rc.images_24h ?? 0} 张群聊图</span>
+          <span class="ab-badge">已知活跃群：${esc((rc.known_groups || []).join(", ") || "等待群聊消息触发")}</span>
+        </div>
+        <div class="ab-row">
+          <div class="ab-col">
+            <label class="ab-label">采集群聊白名单（群号逗号分隔，留空=全部群）</label>
+            <input id="rc-groups" class="ab-input" value="${esc(pc.recap_groups || "")}" placeholder="如 1091576468,932436510" />
+          </div>
+          <div class="ab-col">
+            <label class="ab-label">新文章自动推送目标群聊（群号逗号分隔）</label>
+            <input id="rc-notify" class="ab-input" value="${esc(pc.notify_groups || "")}" placeholder="如 1091576468,932436510" />
+          </div>
+        </div>
+        <div class="ab-row" style="margin-top:12px">
+          <label style="display:flex;align-items:center;gap:6px;font-size:.85rem"><input id="rc-enable" type="checkbox" ${pc.enable_group_recap !== false ? "checked" : ""} /> 采集群聊消息与图片</label>
+          <label style="display:flex;align-items:center;gap:6px;font-size:.85rem"><input id="rc-autopush" type="checkbox" ${pc.auto_push_on_publish !== false ? "checked" : ""} /> 发文后自动推送到群</label>
+          <button id="rc-save" class="ab-btn ab-btn-primary">保存群聊联动配置</button>
+        </div>
       </div>
       <div class="ab-card">
         <h3>🎭 表情包引擎状态</h3>
@@ -137,6 +161,15 @@
           <a class="ab-btn" href="${esc(blogUrl)}/admin" target="_blank">打开博客独立后台 ↗</a>
         </div>
       </div>`;
+    document.getElementById("rc-save").onclick = async () => {
+      await apiPost("recap/config", {
+        enable_group_recap: document.getElementById("rc-enable").checked,
+        auto_push_on_publish: document.getElementById("rc-autopush").checked,
+        recap_groups: document.getElementById("rc-groups").value.trim(),
+        notify_groups: document.getElementById("rc-notify").value.trim(),
+      });
+      toast("群聊图文采集与推群配置已保存！");
+    };
     document.getElementById("btn-sync-bgm").onclick = async () => {
       const r = await apiPost("anime/sync");
       toast(`已同步 ${r.synced ?? 0} 部番剧`);
@@ -182,6 +215,7 @@
               <td><span class="ab-badge">${esc(p.category)}</span></td>
               <td>${esc((p.published_at || "").slice(0, 10))}</td>
               <td class="ab-row">
+                <button class="ab-btn" data-push="${esc(p.slug)}">📣 推群</button>
                 <button class="ab-btn" data-edit="${esc(p.slug)}">编辑</button>
                 <button class="ab-btn ab-btn-danger" data-del="${esc(p.slug)}">删除</button>
               </td>
@@ -219,6 +253,15 @@
       toast("文章已发布！");
       renderPosts();
     };
+    contentEl.querySelectorAll("[data-push]").forEach((btn) => {
+      btn.onclick = async () => {
+        const intro = prompt("推送到群聊的开场白（留空使用默认）：", "");
+        if (intro === null) return;
+        const r = await apiPost("posts/broadcast", { slug: btn.dataset.push, intro });
+        if (r.skipped) toast(r.skipped, true);
+        else toast(`已推送到 ${(r.sent || []).length} 个群聊！`);
+      };
+    });
     contentEl.querySelectorAll("[data-edit]").forEach((btn) => {
       btn.onclick = async () => {
         const p = await apiGet("posts/get", { slug: btn.dataset.edit });
