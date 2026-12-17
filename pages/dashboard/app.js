@@ -1,5 +1,5 @@
 (() => {
-  const bridge = window.AstrBotPluginPage;
+  const PLUGIN_PREFIX = "/api/astrbot_plugin_alice_blog";
   const contentEl = document.getElementById("ab-content");
   const connBadge = document.getElementById("ab-conn-badge");
   const visitLink = document.getElementById("ab-visit-link");
@@ -7,6 +7,20 @@
 
   let activeTab = "overview";
   let blogUrl = "https://blog.aliceteaparty.top";
+
+  function getBridge() {
+    return window.AstrBotPluginView || window.AstrBotPluginPage || null;
+  }
+
+  async function waitForBridge(timeoutMs = 1200) {
+    const start = Date.now();
+    while (Date.now() - start < timeoutMs) {
+      const b = getBridge();
+      if (b && typeof b.apiGet === "function") return b;
+      await new Promise((r) => setTimeout(r, 40));
+    }
+    return getBridge();
+  }
 
   function esc(s) {
     return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -18,12 +32,40 @@
     setTimeout(() => (toastEl.style.display = "none"), 2500);
   }
   async function apiGet(ep, params = {}) {
-    const res = await bridge.apiGet(ep, params);
+    const bridge = await waitForBridge();
+    let res;
+    if (bridge && typeof bridge.apiGet === "function") {
+      res = await bridge.apiGet(ep, params);
+    } else {
+      const qs = new URLSearchParams(params).toString();
+      const url = `${PLUGIN_PREFIX}/${ep.replace(/^\/+/, "")}${qs ? "?" + qs : ""}`;
+      const token = localStorage.getItem("token") || "";
+      const r = await fetch(url, {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
+      res = await r.json();
+    }
     if (res && res.status === "error") throw new Error(res.message || "请求失败");
     return res?.data ?? res;
   }
   async function apiPost(ep, body = {}) {
-    const res = await bridge.apiPost(ep, body);
+    const bridge = await waitForBridge();
+    let res;
+    if (bridge && typeof bridge.apiPost === "function") {
+      res = await bridge.apiPost(ep, body);
+    } else {
+      const url = `${PLUGIN_PREFIX}/${ep.replace(/^\/+/, "")}`;
+      const token = localStorage.getItem("token") || "";
+      const r = await fetch(url, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify(body),
+      });
+      res = await r.json();
+    }
     if (res && res.status === "error") throw new Error(res.message || "提交失败");
     return res?.data ?? res;
   }
