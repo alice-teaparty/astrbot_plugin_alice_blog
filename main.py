@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import re
 import time
 from typing import Any
@@ -32,6 +33,7 @@ class AliceBlogPlugin(Star):
         )
         self.meme_service = MemeService(context, config)
         self.group_archive = GroupArchiveStore()
+        self._vision_sem = asyncio.Semaphore(2)
         self._last_cleanup_ts = 0.0
         self.web_api = AliceBlogWebAPI(self)
         self.web_api.register()
@@ -69,11 +71,15 @@ class AliceBlogPlugin(Star):
         try:
             allowed_list = self._parse_csv("recap_groups")
             allowed_set = set(allowed_list) if allowed_list else None
-            await self.group_archive.record_group_event(
+            saved_ids = await self.group_archive.record_group_event(
                 event,
                 allowed_groups=allowed_set,
                 save_images=True,
             )
+            if saved_ids and self.config.get("enable_image_vision", True):
+                umo = str(getattr(event, "unified_msg_origin", "") or "")
+                for img_id in saved_ids:
+                    asyncio.create_task(self._describe_group_image_safe(img_id, umo=umo))
             now = time.time()
             if now - self._last_cleanup_ts > 21600:
                 self._last_cleanup_ts = now
@@ -182,7 +188,76 @@ class AliceBlogPlugin(Star):
                     failed.append({"target": umo, "error": str(e2 or e)})
         return {"sent": sent, "failed": failed}
 
-    # ==================== LLM 工具：群聊图文回顾 & 群图传图床 ====================
+    async def _describe_group_image_safe(self, image_id: str, umo: str = "") -> str:
+        try:
+            async with self._vision_sem:
+                return await self._describe_group_image(image_id, umo=umo)
+        except Exception as e:
+            logger.debug(f"[alice_blog] 后台视觉简述失败 ({image_id}): {e}")
+            return ""
+
+    async def _describe_group_image(self, image_id: str, umo: str = "") -> str:
+        rec = self.group_archive.get_image_record(image_id)
+        if not rec:
+            return ""
+        cached = str(rec.get("vision_caption") or "").strip()
+        if cached:
+            return cached
+        local_path = str(rec.get("local_path") or "").strip()
+        if not local_path:
+            return ""
+
+        provider = None
+        pid = str(self.config.get("vision_provider_id") or "").strip()
+        if pid and hasattr(self.context, "get_provider_by_id"):
+            try:
+                provider = self.context.get_provider_by_id(pid)
+            except Exception:
+                provider = None
+        if provider is None and hasattr(self.context, "get_using_provider"):
+            try:
+                provider = self.context.get_using_provider(umo=umo or rec.get("umo") or None)
+            except TypeError:
+                provider = self.context.get_using_provider()
+            except Exception:
+                provider = None
+        if provider is None or not hasattr(provider, "text_chat"):
+            return ""
+
+        prompt = (
+            "请用一句简洁的中文（20~45字）客观描述这张图片里的主体内容、画面场景或图上关键文字，"
+            "用于博客配图检索，不要编造，不要输出多余前缀。"
+        )
+        resp = await provider.text_chat(prompt=prompt, image_urls=[local_path])
+        desc = str(getattr(resp, "completion_text", "") or "").strip()
+        if not desc and isinstance(resp, str):
+            desc = resp.strip()
+        desc = re.sub(r"\s+", " ", desc)[:200]
+        if desc:
+            self.group_archive.set_vision_caption(image_id, desc)
+        return desc
+
+    @filter.llm_tool(name="blog_inspect_group_image")
+    async def tool_blog_inspect_group_image(
+        self,
+        event: AstrMessageEvent,
+        image_id: str,
+    ) -> str:
+        """查看并识别指定群聊图片（image_id）的真实画面内容，防止写博客时盲猜配错图。
+
+        Args:
+            image_id(string): 群聊图片编号，从 blog_group_recap 获取
+        """
+        rec = self.group_archive.get_image_record(image_id)
+        if not rec:
+            return f"未找到编号为 {image_id} 的群聊图片。"
+        umo = str(getattr(event, "unified_msg_origin", "") or "")
+        desc = await self._describe_group_image_safe(image_id, umo=umo)
+        if not desc:
+            return f"未能识别图片 {image_id}（当前模型可能不支持视觉输入，请在插件配置中指定 vision_provider_id）。"
+        return f"图片 [{image_id}] 画面内容：{desc}"
+
+    # ==================== 群聊图文回顾 & 群图传图床 ====================
 
     @filter.llm_tool(name="blog_group_recap")
     async def tool_blog_group_recap(
@@ -230,10 +305,11 @@ class AliceBlogPlugin(Star):
                 "群聊图片在博客中会以高清画廊大图展示（不是小表情包），且第一张还可直接作为文章封面 cover_image。"
             )
             for im in imgs:
-                ctx = f" | 附言：{im['context_text']}" if im.get("context_text") else ""
+                vis = f" | 画面：{im['vision_caption']}" if im.get("vision_caption") else " | 画面：未识别（选用前可先调 blog_inspect_group_image 查看）"
+                ctx = f" | 上下文：{im['context_text']}" if im.get("context_text") else ""
                 uploaded = f" | 已上传：{im['uploaded_url']}" if im.get("uploaded_url") else ""
                 out.append(
-                    f"- [{im['image_id']}] {im['created_at'][5:16]} 群{im['group_id']} {im['sender_name']} 发了一张图{ctx}{uploaded}"
+                    f"- [{im['image_id']}] {im['created_at'][5:16]} 群{im['group_id']} {im['sender_name']} 发了一张图{vis}{ctx}{uploaded}"
                 )
         if msgs:
             out.append("\n【群聊对话摘录】")

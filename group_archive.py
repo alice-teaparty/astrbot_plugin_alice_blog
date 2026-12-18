@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import mimetypes
+import re
 import sqlite3
 import time
 from dataclasses import dataclass, field
@@ -100,12 +101,20 @@ class GroupArchiveStore:
                     size INTEGER DEFAULT 0,
                     sha256 TEXT DEFAULT '',
                     uploaded_url TEXT DEFAULT '',
+                    vision_caption TEXT DEFAULT '',
                     created_ts REAL NOT NULL,
                     created_at TEXT NOT NULL
                 );
                 CREATE INDEX IF NOT EXISTS idx_gi_group_ts ON group_images(group_id, created_ts);
                 """
             )
+            # 兼容旧库自动补齐 vision_caption 列
+            cols = {
+                r["name"]
+                for r in conn.execute("PRAGMA table_info(group_images)").fetchall()
+            }
+            if "vision_caption" not in cols:
+                conn.execute("ALTER TABLE group_images ADD COLUMN vision_caption TEXT DEFAULT ''")
 
     def _guess_ext(self, mime: str, fallback_name: str = "") -> str:
         if fallback_name and "." in fallback_name:
@@ -171,6 +180,28 @@ class GroupArchiveStore:
         day_dir = self.media_dir / now_dt.strftime("%Y-%m-%d")
         day_dir.mkdir(parents=True, exist_ok=True)
 
+        saved_image_ids: list[str] = []
+        clean_ctx = re.sub(r"\[(?:QQ\s*component\|[^\]]*|图片|image|表情)\]", "", text, flags=re.I).strip()
+        if not clean_ctx:
+            try:
+                with self._connect() as conn:
+                    recent_rows = conn.execute(
+                        """
+                        SELECT sender_name, text FROM group_messages
+                        WHERE group_id = ? AND created_ts >= ? AND text != ''
+                        ORDER BY created_ts DESC LIMIT 3
+                        """,
+                        (group_id, now_ts - 90),
+                    ).fetchall()
+                snippets = []
+                for rr in reversed(recent_rows):
+                    t_part = re.sub(r"\[(?:QQ\s*component\|[^\]]*|图片|image|表情)\]", "", str(rr["text"] or ""), flags=re.I).strip()
+                    if t_part:
+                        snippets.append(f"{rr['sender_name']}:{t_part[:45]}")
+                clean_ctx = " / ".join(snippets)
+            except Exception:
+                clean_ctx = ""
+
         for idx, comp in enumerate(img_components):
             try:
                 raw_bytes = await self._extract_image_bytes(comp, max_image_bytes)
@@ -198,7 +229,7 @@ class GroupArchiveStore:
                             umo,
                             sender_id,
                             sender_name,
-                            text[:200],
+                            clean_ctx[:200],
                             str(file_path),
                             mime,
                             len(raw_bytes),
@@ -207,8 +238,17 @@ class GroupArchiveStore:
                             now_str,
                         ),
                     )
+                saved_image_ids.append(image_id)
             except Exception as e:
                 logger.debug(f"[alice_blog] 采集群聊图片失败: {e}")
+        return saved_image_ids
+
+    def set_vision_caption(self, image_id: str, caption: str) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                "UPDATE group_images SET vision_caption = ? WHERE image_id = ?",
+                ((caption or "").strip()[:240], image_id.strip()),
+            )
 
     async def _extract_image_bytes(self, comp: Any, max_bytes: int) -> bytes:
         # 1. 优先用 AstrBot Image 组件自带的 convert_to_file_path()

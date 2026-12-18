@@ -84,6 +84,19 @@
     "default": "alice-blog/recap",
     "hint": "通过 imgbed_ferry 上传精选群聊截图时的目标目录"
   },
+  "enable_image_vision": {
+    "description": "开启群聊图片视觉简述（防配错图）",
+    "type": "bool",
+    "default": true,
+    "hint": "开启后，采集群聊图片时会在后台用视觉模型生成一句话画面描述并缓存，写博客选图时绝不张冠李戴"
+  },
+  "vision_provider_id": {
+    "description": "视觉简述专用模型提供商（留空=默认模型）",
+    "type": "string",
+    "default": "",
+    "_special": "select_provider",
+    "hint": "可在 AstrBot 中选择一个便宜快速的视觉模型（如 Flash/Lite）专门看群图；留空则自动使用当前默认聊天模型"
+  },
   "auto_push_on_publish": {
     "description": "发布文章后自动推送博客链接到群聊",
     "type": "bool",
