@@ -251,6 +251,9 @@ class AliceBlogPlugin(Star):
         rec = self.group_archive.get_image_record(image_id)
         if not rec:
             return f"未找到编号为 {image_id} 的群聊图片。"
+        cur_gid = str(event.get_group_id() or "").strip() if hasattr(event, "get_group_id") else ""
+        if cur_gid and str(rec.get("group_id") or "").strip() != cur_gid:
+            return f"拒绝跨群访问：图片 {image_id} 不属于当前群聊会话。"
         umo = str(getattr(event, "unified_msg_origin", "") or "")
         desc = await self._describe_group_image_safe(image_id, umo=umo)
         if not desc:
@@ -274,14 +277,9 @@ class AliceBlogPlugin(Star):
             group_id(string): 指定群号（留空则优先回顾当前所在群；私聊或定时任务未指定时回顾所有已采集群）
             max_messages(number): 最多返回多少条群消息，默认 80
         """
-        gid = group_id.strip()
-        if not gid and hasattr(event, "get_group_id"):
-            cur_gid = str(event.get_group_id() or "").strip()
-            # 仅当当前群有记录时才默认限当前群，否则展示所有已采集群
-            if cur_gid:
-                test = self.group_archive.get_recap(hours=int(hours), group_id=cur_gid, max_messages=1, max_images=1)
-                if test["messages"] or test["images"]:
-                    gid = cur_gid
+        # 严格群聊会话隔离：在群聊环境中仅允许查看当前群的消息与图片，绝不跨群回退
+        cur_gid = str(event.get_group_id() or "").strip() if hasattr(event, "get_group_id") else ""
+        gid = cur_gid if cur_gid else group_id.strip()
 
         recap = self.group_archive.get_recap(
             hours=int(hours),
@@ -335,6 +333,9 @@ class AliceBlogPlugin(Star):
         rec = self.group_archive.get_image_record(image_id)
         if not rec:
             return f"未找到编号为 {image_id} 的群聊图片，请先调用 blog_group_recap 查看可用 image_id。"
+        cur_gid = str(event.get_group_id() or "").strip() if hasattr(event, "get_group_id") else ""
+        if cur_gid and str(rec.get("group_id") or "").strip() != cur_gid:
+            return f"拒绝跨群访问：图片 {image_id} 不属于当前群聊会话，无法上传。"
 
         final_caption = (
             caption.strip()
