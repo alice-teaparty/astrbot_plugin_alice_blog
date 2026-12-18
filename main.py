@@ -275,7 +275,7 @@ class AliceBlogPlugin(Star):
         Args:
             hours(number): 回顾最近多少小时的群聊记录，默认 24 小时（最大 168）
             group_id(string): 指定群号（留空则优先回顾当前所在群；私聊或定时任务未指定时回顾所有已采集群）
-            max_messages(number): 最多返回多少条群消息，默认读取插件配置（默认 300，最高 500）
+            max_messages(number): 最多返回多少条群消息，默认读取插件配置（默认 300，不设上限）
         """
         # 严格群聊会话隔离：在群聊环境中仅允许查看当前群的消息与图片，绝不跨群回退
         cur_gid = str(event.get_group_id() or "").strip() if hasattr(event, "get_group_id") else ""
@@ -286,8 +286,8 @@ class AliceBlogPlugin(Star):
         recap = self.group_archive.get_recap(
             hours=int(hours),
             group_id=gid,
-            max_messages=min(500, max(10, req_limit)),
-            max_images=40,
+            max_messages=max(1, req_limit),
+            max_images=60,
         )
         msgs = recap["messages"]
         imgs = recap["images"]

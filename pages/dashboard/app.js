@@ -371,8 +371,8 @@
             <input id="rc-opt-notify" class="ab-input" value="${esc(pc.optional_notify_groups || "")}" placeholder="留空则按提示词 target_group 控制" />
           </div>
           <div class="ab-col" style="max-width:220px">
-            <label class="ab-label">群聊回顾默认读取条数（10~500）</label>
-            <input id="rc-msg-limit" class="ab-input" type="number" min="10" max="500" value="${Number(pc.recap_default_messages || 300)}" />
+            <label class="ab-label">群聊回顾默认读取条数</label>
+            <input id="rc-msg-limit" class="ab-input" type="number" min="1" value="${Number(pc.recap_default_messages || 300)}" />
           </div>
         </div>
         <div class="ab-row" style="margin-top:12px">

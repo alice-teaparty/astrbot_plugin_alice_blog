@@ -79,10 +79,10 @@
     "hint": "超过该天数的本地群聊缓存图片与消息会自动清理，节省硬盘空间"
   },
   "recap_default_messages": {
-    "description": "群聊回顾默认读取消息条数（最高 500）",
+    "description": "群聊回顾默认读取消息条数",
     "type": "int",
     "default": 300,
-    "hint": "爱丽丝调用 blog_group_recap 未指定条数时默认读取的最近群消息数量，范围 10~500"
+    "hint": "爱丽丝调用 blog_group_recap 未指定条数时默认读取的最近群消息数量（不设上限，按需自由配置）"
   },
   "group_image_folder": {
     "description": "群聊截图上传图床目录",

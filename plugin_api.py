@@ -502,7 +502,7 @@ class AliceBlogWebAPI:
             if "recap_default_messages" in body:
                 try:
                     val = int(body["recap_default_messages"])
-                    self.plugin.config["recap_default_messages"] = min(500, max(10, val))
+                    self.plugin.config["recap_default_messages"] = max(1, val)
                 except Exception:
                     pass
             for bk in ("enable_group_recap", "auto_push_on_publish"):
