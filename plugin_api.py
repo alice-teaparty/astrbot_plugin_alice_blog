@@ -506,6 +506,48 @@ class AliceBlogWebAPI:
         except Exception as e:
             return self._err(str(e))
 
+    async def _resolve_group_names(self, group_ids: list[str]) -> dict[str, str]:
+        """尝试从当前在线的机器人平台（如 OneBot/NapCat/aiocqhttp）获取群名称，失败时安全忽略。"""
+        names: dict[str, str] = {}
+        if not group_ids:
+            return names
+        try:
+            pm = getattr(self.plugin.context, "platform_manager", None)
+            platforms = getattr(pm, "platform_insts", None) or []
+            for p in platforms:
+                client = getattr(p, "bot", None) or getattr(p, "client", None)
+                if not client:
+                    continue
+                # 优先批量拉取 get_group_list（OneBot v11）
+                get_list = getattr(client, "get_group_list", None) or (
+                    getattr(getattr(client, "api", None), "call_action", None)
+                )
+                if callable(getattr(client, "get_group_list", None)):
+                    try:
+                        gl = await client.get_group_list()
+                        if isinstance(gl, list):
+                            for item in gl:
+                                gid = str(item.get("group_id") or "")
+                                gname = str(item.get("group_name") or "").strip()
+                                if gid and gname:
+                                    names[gid] = gname
+                    except Exception:
+                        pass
+                elif callable(get_list):
+                    try:
+                        gl = await get_list("get_group_list")
+                        if isinstance(gl, list):
+                            for item in gl:
+                                gid = str(item.get("group_id") or "")
+                                gname = str(item.get("group_name") or "").strip()
+                                if gid and gname:
+                                    names[gid] = gname
+                    except Exception:
+                        pass
+        except Exception:
+            pass
+        return names
+
     async def recap_feed(self):
         try:
             hours = int(request.args.get("hours", 24))
@@ -514,7 +556,16 @@ class AliceBlogWebAPI:
                 hours=hours, group_id=group_id, max_messages=80, max_images=40
             )
             stats = self.plugin.group_archive.get_summary_stats()
-            return self._ok({"messages": data["messages"], "images": data["images"], "known_groups": stats["known_groups"]})
+            known = stats["known_groups"]
+            group_names = await self._resolve_group_names(known)
+            return self._ok(
+                {
+                    "messages": data["messages"],
+                    "images": data["images"],
+                    "known_groups": known,
+                    "group_names": group_names,
+                }
+            )
         except Exception as e:
             return self._err(str(e))
 

@@ -698,6 +698,8 @@
     const imgs = d.images || [];
     const msgs = d.messages || [];
     const groups = d.known_groups || [];
+    const groupNames = d.group_names || {};
+    const fmtGroup = (g) => (groupNames[g] ? `${groupNames[g]} (${g})` : `群 ${g}`);
 
     contentEl.innerHTML = `
       <div class="ab-card">
@@ -709,9 +711,9 @@
               <option value="72" ${recapHours === 72 ? "selected" : ""}>最近 3 天</option>
               <option value="168" ${recapHours === 168 ? "selected" : ""}>最近 7 天</option>
             </select>
-            <select id="rf-group" class="ab-select" style="width:150px">
+            <select id="rf-group" class="ab-select" style="width:220px">
               <option value="">全部活跃群</option>
-              ${groups.map((g) => `<option value="${esc(g)}" ${recapGroup === g ? "selected" : ""}>群 ${esc(g)}</option>`).join("")}
+              ${groups.map((g) => `<option value="${esc(g)}" ${recapGroup === g ? "selected" : ""}>${esc(fmtGroup(g))}</option>`).join("")}
             </select>
             <button id="rf-clean" class="ab-btn ab-btn-sm ab-btn-danger">🧹 清理过期缓存</button>
           </div>
@@ -723,7 +725,7 @@
                   <div class="ab-img-card">
                     <img class="ab-img-thumb" data-thumb-id="${esc(im.image_id)}" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" alt="${esc(im.image_id)}" />
                     <div class="ab-img-meta">
-                      <div><b>${esc(im.sender_name)}</b> <span style="color:var(--muted)">· 群 ${esc(im.group_id)}</span></div>
+                      <div><b>${esc(im.sender_name)}</b> <span style="color:var(--muted)">· ${esc(fmtGroup(im.group_id))}</span></div>
                       <div style="color:var(--muted)">${esc((im.created_at || "").slice(5, 16))}</div>
                       ${im.context_text ? `<div style="color:var(--text)">${esc(im.context_text)}</div>` : ""}
                       <div class="ab-img-id">${esc(im.image_id)}</div>
