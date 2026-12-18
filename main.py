@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import time
 from typing import Any
 
@@ -81,7 +82,58 @@ class AliceBlogPlugin(Star):
         except Exception as e:
             logger.debug(f"[alice_blog] 群聊采集异常: {e}")
 
-    # ==================== 群聊文章推送能力 ====================
+    def _extract_first_content_image(self, markdown: str) -> str:
+        """从 Markdown 正文中提取第一张非表情包（不带 #meme）的图片 URL，用作自动封面。"""
+        for m in re.finditer(r"!\[[^\]]*\]\((https?://[^)\s]+)\)", markdown or ""):
+            u = m.group(1).strip()
+            if "#meme" not in u.lower():
+                return u
+        return ""
+
+    def _resolve_publish_push_targets(
+        self,
+        event: Any,
+        *,
+        push_to_group: bool = True,
+        target_group: str = "",
+    ) -> list[str]:
+        """双轨群推送名单解析（两份名单互不影响，自动去重）：
+        1. notify_groups（全量必推名单）：全部新文章必推。
+        2. optional_notify_groups（可选当前群名单）：仅当 push_to_group=True 时，
+           若当前群（或显式传入的 target_group）在该名单内，则仅额外推送那一个群，绝不推送到名单里的其他群。
+        """
+        targets: list[str] = []
+        seen: set[str] = set()
+
+        # 名单一：全量必推名单（始终推送）
+        for g in self._parse_csv("notify_groups"):
+            if g not in seen:
+                seen.add(g)
+                targets.append(g)
+
+        # 名单二：可选当前群名单（仅推当前群 / 指定群）
+        if push_to_group:
+            optional_list = self._parse_csv("optional_notify_groups")
+            cur_gid = target_group.strip()
+            if not cur_gid and event is not None and hasattr(event, "get_group_id"):
+                cur_gid = str(event.get_group_id() or "").strip()
+            cur_umo = str(getattr(event, "unified_msg_origin", "") or "").strip() if event is not None else ""
+
+            if cur_gid or cur_umo:
+                # 若配置了 optional_notify_groups，则仅当当前群在名单内时推送当前群；
+                # 若显式传入了 target_group，则也允许直接推送该群
+                matched = False
+                for opt in optional_list:
+                    if opt == cur_gid or opt == cur_umo or (cur_gid and opt.endswith(f":{cur_gid}")):
+                        matched = True
+                        break
+                if matched or target_group.strip():
+                    chosen = cur_gid or cur_umo
+                    if chosen and chosen not in seen:
+                        seen.add(chosen)
+                        targets.append(chosen)
+
+        return targets
 
     async def broadcast_post_to_groups(
         self,
@@ -171,7 +223,12 @@ class AliceBlogPlugin(Star):
             f"=== 最近 {hours} 小时群聊回顾（消息 {len(msgs)} 条，群聊图片 {len(imgs)} 张）===",
         ]
         if imgs:
-            out.append("\n【群聊图片清单】（如需放进博客，挑出有意思的调用 blog_upload_group_image(image_id, caption) 即可上传到图床）")
+            out.append(
+                f"\n【群聊图片清单（共 {len(imgs)} 张）】\n"
+                "💡 强烈建议：写群聊回顾或日常随笔时，如果聊到了群里发过的图，请挑出 1~3 张最贴合的，先调用 "
+                "blog_upload_group_image(image_id, caption) 上传图床并把返回的 ![图注](url) 放进正文！"
+                "群聊图片在博客中会以高清画廊大图展示（不是小表情包），且第一张还可直接作为文章封面 cover_image。"
+            )
             for im in imgs:
                 ctx = f" | 附言：{im['context_text']}" if im.get("context_text") else ""
                 uploaded = f" | 已上传：{im['uploaded_url']}" if im.get("uploaded_url") else ""
@@ -309,8 +366,9 @@ class AliceBlogPlugin(Star):
         weather: str = "",
         push_to_group: bool = True,
         push_intro: str = "",
+        target_group: str = "",
     ) -> str:
-        """发布一篇新文章到爱丽丝的博客（约 0.2 秒直接上线，并可自动把文章链接与封面推送到群聊）。支持画廊大图注 ![温暖说明](url) 与表情包贴纸 ![表情:吐槽](url#meme)。
+        """发布一篇新文章到爱丽丝的博客（约 0.2 秒直接上线，并可按双轨名单自动推送到群聊）。支持画廊大图注 ![温暖说明](url) 与表情包贴纸 ![表情:吐槽](url#meme)。
 
         Args:
             title(string): 文章标题，简洁有画面感
@@ -318,17 +376,19 @@ class AliceBlogPlugin(Star):
             category(string): 分类，可选：日常日记、晚间茶会、ACG杂谈、游戏随笔、奇思妙想、技术折腾
             tags(string): 标签，用逗号分隔，最多 5 个，例如 "茶会,群聊日记,周末"
             description(string): 一句话摘要（可选，留空自动提取）
-            cover_image(string): 封面图 URL（可选，可放精选群聊图或表情包 URL）
+            cover_image(string): 封面图 URL（可选；留空时会自动提取正文中第一张非表情包大图作为封面）
             mood(string): 今日心情标签（可选，例如 "开心"、"悠闲"、"微醺"）
             weather(string): 今日天气（可选，例如 "晴"、"小雨"）
-            push_to_group(boolean): 发布成功后是否自动推送博客链接到配置的群聊（默认 true）
+            push_to_group(boolean): 是否允许推送到当前所在群（仅对「可选当前群名单」生效；「全量必推名单」始终推送）
             push_intro(string): 推送到群聊时的爱丽丝专属开场吆喝语（可选）
+            target_group(string): 定时任务或跨群场景下可显式指定要额外推送的单个群号（可选）
         """
         if not self.config.get("enable_llm_tools", True):
             return "博客 AI 工具已在配置中关闭。"
         try:
             tag_list = [t.strip().lstrip("#") for t in tags.replace("，", ",").split(",") if t.strip()][:5]
             norm_cat = self._normalize_category(category)
+            final_cover = cover_image.strip() or self._extract_first_content_image(content)
             res = await self.client.create_post(
                 {
                     "title": title.strip(),
@@ -336,24 +396,31 @@ class AliceBlogPlugin(Star):
                     "category": norm_cat,
                     "tags": tag_list,
                     "description": description.strip(),
-                    "cover_image": cover_image.strip(),
+                    "cover_image": final_cover,
                     "mood": mood.strip(),
                     "weather": weather.strip(),
                 }
             )
             post_url = res.get("url", f"{self.client.base_url}/posts/{res.get('slug', '')}")
             push_note = ""
-            if push_to_group and self.config.get("auto_push_on_publish", True):
-                b_res = await self.broadcast_post_to_groups(
-                    title=title.strip(),
-                    url=post_url,
-                    category=norm_cat,
-                    description=description.strip(),
-                    cover_image=cover_image.strip(),
-                    intro=push_intro,
+            if self.config.get("auto_push_on_publish", True):
+                push_targets = self._resolve_publish_push_targets(
+                    event,
+                    push_to_group=push_to_group,
+                    target_group=target_group,
                 )
-                if b_res.get("sent"):
-                    push_note = f"\n- 群聊推送：已自动推送到 {len(b_res['sent'])} 个群聊"
+                if push_targets:
+                    b_res = await self.broadcast_post_to_groups(
+                        title=title.strip(),
+                        url=post_url,
+                        category=norm_cat,
+                        description=description.strip(),
+                        cover_image=final_cover,
+                        intro=push_intro,
+                        target_groups=push_targets,
+                    )
+                    if b_res.get("sent"):
+                        push_note = f"\n- 群聊推送：已自动推送到 {len(b_res['sent'])} 个群聊"
             return (
                 f"发布成功！\n"
                 f"- 标题：{title}\n"

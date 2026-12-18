@@ -274,6 +274,122 @@ class MemeService:
 
         return self._pick_via_builtin_pool(query, caption=caption, emotion=emotion)
 
+    _EMOTION_TO_MAGPIE: dict[str, list[str]] = {
+        "开心": ["happy", "excitement"],
+        "兴奋": ["excitement", "happy"],
+        "高兴": ["happy", "excitement"],
+        "得意": ["happy", "troll"],
+        "难过": ["sad", "cry"],
+        "委屈": ["sad", "cry", "shy"],
+        "崩溃": ["cry", "sad", "sigh"],
+        "哭": ["cry", "sad"],
+        "生气": ["angry", "disgust"],
+        "愤怒": ["angry"],
+        "吐槽": ["troll", "sigh", "disgust"],
+        "无语": ["sigh", "dumb", "troll", "confused"],
+        "无奈": ["sigh", "tired", "confused"],
+        "汗颜": ["embarrassed", "sigh"],
+        "尴尬": ["embarrassed", "shy"],
+        "害羞": ["shy", "embarrassed", "love"],
+        "震惊": ["surprised", "fear"],
+        "惊讶": ["surprised"],
+        "离谱": ["surprised", "dumb", "troll"],
+        "疑问": ["confused", "think"],
+        "困惑": ["confused", "think"],
+        "思考": ["think", "confused"],
+        "发呆": ["dumb", "think", "SLEEP"],
+        "困": ["SLEEP", "tired"],
+        "累": ["tired", "SLEEP", "sigh"],
+        "喜爱": ["love", "happy", "excitement"],
+        "喜欢": ["love", "happy"],
+        "期待": ["excitement", "love", "happy"],
+        "感谢": ["thank", "love", "happy"],
+        "谢谢": ["thank", "happy"],
+        "害怕": ["fear", "surprised"],
+        "嫌弃": ["disgust", "angry"],
+        "摆烂": ["tired", "SLEEP", "sigh"],
+        "吃瓜": ["troll", "happy", "surprised"],
+        "打招呼": ["happy", "love"],
+        "美味": ["happy", "love", "excitement"],
+        "好吃": ["happy", "love", "excitement"],
+    }
+
+    def _map_emotion_to_magpie_categories(self, query: str, emotion: str = "") -> list[str]:
+        text = f"{emotion} {query}".strip()
+        cats: list[str] = []
+        for zh, en_list in self._EMOTION_TO_MAGPIE.items():
+            if zh in text:
+                for c in en_list:
+                    if c not in cats:
+                        cats.append(c)
+        return cats
+
+    async def _search_magpie_with_fallback(
+        self,
+        magpie: Any,
+        event: Any,
+        query: str,
+        *,
+        character: str = "",
+        emotion: str = "",
+        limit: int = 8,
+    ) -> list[dict[str, Any]]:
+        """多级语义回退检索，最大化利用 meme_magpie 的数百张表情包，尽量不出现未命中。"""
+        base_filters: dict[str, str] = {}
+        if character:
+            base_filters["character"] = character
+
+        # 构造多级检索计划：(search_query, filters)
+        plan: list[tuple[str, dict[str, str] | None]] = []
+
+        # 1. 原始查询（不把中文 emotion 塞进英文过滤字段，避免 0 命中；仅保留 character 过滤）
+        clean_query = str(query or "").strip()
+        if clean_query:
+            plan.append((clean_query, base_filters or None))
+            if base_filters:
+                plan.append((clean_query, None))
+
+        # 2. 拆词逐个检索（优先较长词和核心情绪词）
+        tokens = [
+            t.strip()
+            for t in f"{emotion} {clean_query}".replace("，", " ").replace(",", " ").replace("/", " ").split()
+            if t.strip()
+        ]
+        seen_q: set[str] = {clean_query}
+        for tok in tokens:
+            if tok not in seen_q:
+                seen_q.add(tok)
+                plan.append((tok, None))
+
+        # 3. 映射到 Magpie 英文情绪分类名检索（happy/sigh/troll/confused/surprised 等）
+        for cat in self._map_emotion_to_magpie_categories(clean_query, emotion):
+            if cat not in seen_q:
+                seen_q.add(cat)
+                plan.append((cat, None))
+
+        # 4. 终极兜底：随机抽一个常见通用分类词，保证 Magpie 库能被充分利用
+        fallback_cats = ["happy", "sigh", "troll", "confused", "surprised", "think", "love"]
+        random.shuffle(fallback_cats)
+        for cat in fallback_cats[:2]:
+            if cat not in seen_q:
+                seen_q.add(cat)
+                plan.append((cat, None))
+
+        for q_try, flt in plan:
+            try:
+                res = await magpie.search_meme_candidates(
+                    event, q_try, filters=flt, limit=limit
+                )
+                if res:
+                    if q_try != clean_query:
+                        logger.info(
+                            f"[alice_blog] meme_magpie 多级回退命中: 原词「{clean_query}」→ 命中词「{q_try}」({len(res)}条)"
+                        )
+                    return list(res)
+            except Exception as e:
+                logger.debug(f"[alice_blog] meme_magpie 尝试「{q_try}」异常: {e}")
+        return []
+
     async def _pick_via_magpie_ferry(
         self,
         event: Any,
@@ -290,18 +406,14 @@ class MemeService:
         if not ferry or not hasattr(ferry, "upload_asset"):
             return {"ok": False, "error": "未检测到 astrbot_plugin_imgbed_ferry 插件或其公开接口"}
 
-        filters: dict[str, str] = {}
-        if character:
-            filters["character"] = character
-        if emotion:
-            filters["emotion"] = emotion
-
-        try:
-            candidates = await magpie.search_meme_candidates(
-                event, query, filters=filters or None, limit=8
-            )
-        except Exception as e:
-            return {"ok": False, "error": f"meme_magpie 检索失败: {e}"}
+        candidates = await self._search_magpie_with_fallback(
+            magpie,
+            event,
+            query,
+            character=character,
+            emotion=emotion,
+            limit=8,
+        )
 
         if not candidates:
             return {"ok": False, "error": f"meme_magpie 未找到匹配「{query}」的表情包"}
