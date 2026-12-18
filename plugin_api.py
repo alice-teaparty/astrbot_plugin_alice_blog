@@ -484,8 +484,10 @@ class AliceBlogWebAPI:
                 "config": {
                     "enable_group_recap": bool(self.plugin.config.get("enable_group_recap", True)),
                     "recap_groups": str(self.plugin.config.get("recap_groups", "")),
+                    "recap_default_messages": int(self.plugin.config.get("recap_default_messages", 300) or 300),
                     "auto_push_on_publish": bool(self.plugin.config.get("auto_push_on_publish", True)),
                     "notify_groups": str(self.plugin.config.get("notify_groups", "")),
+                    "optional_notify_groups": str(self.plugin.config.get("optional_notify_groups", "")),
                     "group_image_folder": str(self.plugin.config.get("group_image_folder", "alice-blog/recap")),
                 },
             }
@@ -494,9 +496,15 @@ class AliceBlogWebAPI:
     async def save_recap_config(self):
         try:
             body = await request.get_json(silent=True) or {}
-            for k in ("recap_groups", "notify_groups", "group_image_folder"):
+            for k in ("recap_groups", "notify_groups", "optional_notify_groups", "group_image_folder"):
                 if k in body:
                     self.plugin.config[k] = str(body[k]).strip()
+            if "recap_default_messages" in body:
+                try:
+                    val = int(body["recap_default_messages"])
+                    self.plugin.config["recap_default_messages"] = min(500, max(10, val))
+                except Exception:
+                    pass
             for bk in ("enable_group_recap", "auto_push_on_publish"):
                 if bk in body:
                     self.plugin.config[bk] = bool(body[bk])

@@ -361,8 +361,18 @@
             <input id="rc-groups" class="ab-input" value="${esc(pc.recap_groups || "")}" placeholder="如 1091576468,932436510" />
           </div>
           <div class="ab-col">
-            <label class="ab-label">新文章自动推送目标群聊（群号逗号分隔）</label>
+            <label class="ab-label">全量必推群聊名单（全部新文章必推）</label>
             <input id="rc-notify" class="ab-input" value="${esc(pc.notify_groups || "")}" placeholder="如 1091576468,932436510" />
+          </div>
+        </div>
+        <div class="ab-row" style="margin-top:10px">
+          <div class="ab-col">
+            <label class="ab-label">可选当前群推送名单（仅推当前写文章的群）</label>
+            <input id="rc-opt-notify" class="ab-input" value="${esc(pc.optional_notify_groups || "")}" placeholder="留空则按提示词 target_group 控制" />
+          </div>
+          <div class="ab-col" style="max-width:220px">
+            <label class="ab-label">群聊回顾默认读取条数（10~500）</label>
+            <input id="rc-msg-limit" class="ab-input" type="number" min="10" max="500" value="${Number(pc.recap_default_messages || 300)}" />
           </div>
         </div>
         <div class="ab-row" style="margin-top:12px">
@@ -378,6 +388,8 @@
         auto_push_on_publish: document.getElementById("rc-autopush").checked,
         recap_groups: document.getElementById("rc-groups").value.trim(),
         notify_groups: document.getElementById("rc-notify").value.trim(),
+        optional_notify_groups: document.getElementById("rc-opt-notify").value.trim(),
+        recap_default_messages: Number(document.getElementById("rc-msg-limit").value || 300),
       });
       toast("群聊图文采集与推群配置已保存！");
     };

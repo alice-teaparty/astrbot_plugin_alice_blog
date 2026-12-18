@@ -268,24 +268,26 @@ class AliceBlogPlugin(Star):
         event: AstrMessageEvent,
         hours: int = 24,
         group_id: str = "",
-        max_messages: int = 80,
+        max_messages: int = 0,
     ) -> str:
         """回顾最近群聊的精彩对话记录以及群友分享的图片清单（包含每张图的 image_id、发送者、时间和上下文），方便写成图文并茂的群聊回顾日记！
 
         Args:
             hours(number): 回顾最近多少小时的群聊记录，默认 24 小时（最大 168）
             group_id(string): 指定群号（留空则优先回顾当前所在群；私聊或定时任务未指定时回顾所有已采集群）
-            max_messages(number): 最多返回多少条群消息，默认 80
+            max_messages(number): 最多返回多少条群消息，默认读取插件配置（默认 300，最高 500）
         """
         # 严格群聊会话隔离：在群聊环境中仅允许查看当前群的消息与图片，绝不跨群回退
         cur_gid = str(event.get_group_id() or "").strip() if hasattr(event, "get_group_id") else ""
         gid = cur_gid if cur_gid else group_id.strip()
 
+        default_limit = int(self.config.get("recap_default_messages", 300) or 300)
+        req_limit = int(max_messages) if int(max_messages or 0) > 0 else default_limit
         recap = self.group_archive.get_recap(
             hours=int(hours),
             group_id=gid,
-            max_messages=min(150, max(10, int(max_messages))),
-            max_images=30,
+            max_messages=min(500, max(10, req_limit)),
+            max_images=40,
         )
         msgs = recap["messages"]
         imgs = recap["images"]
