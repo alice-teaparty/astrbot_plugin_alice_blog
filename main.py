@@ -1,9 +1,14 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import re
+import tempfile
 import time
+from pathlib import Path
 from typing import Any
+
+import aiohttp
 
 from astrbot.api import AstrBotConfig, logger
 from astrbot.api.event import AstrMessageEvent, MessageChain, filter
@@ -11,7 +16,7 @@ from astrbot.api.message_components import Image, Plain
 from astrbot.api.star import Context, Star, register
 
 from .blog_client import AliceBlogClient
-from .group_archive import GroupArchiveStore
+from .group_archive import GroupArchiveStore, GroupImageAssetHandle
 from .meme_service import MemeService
 from .plugin_api import AliceBlogWebAPI
 
@@ -412,6 +417,105 @@ class AliceBlogPlugin(Star):
             )
         except Exception as e:
             return f"上传群聊图片异常：{e}"
+
+    @filter.llm_tool(name="blog_upload_web_image")
+    async def tool_blog_upload_web_image(
+        self,
+        event: AstrMessageEvent,
+        url: str,
+        caption: str = "",
+        folder: str = "alice-blog/news",
+    ) -> str:
+        """将外部公开图片链接（如新番视觉图、海报、PV 封面）安全下载并转存到爱丽丝自己的图床，防止海外外链裂图或加载慢，返回可直接插入博客正文的 Markdown 高清大图代码。
+
+        Args:
+            url(string): 公开的 http(s) 图片直链（例如 my_search_anime_news 返回的封面/视觉图 URL）
+            caption(string): 图片下方的图注说明（如作品名、视觉图介绍）
+            folder(string): 图床目标目录，默认 alice-blog/news
+        """
+        raw_url = (url or "").strip()
+        if not raw_url.startswith(("http://", "https://")):
+            return "错误：请提供有效的 http:// 或 https:// 图片直链。"
+
+        ferry = self.meme_service._get_plugin_instance("astrbot_plugin_imgbed_ferry")
+        if not ferry or not hasattr(ferry, "upload_asset"):
+            final_cap = caption.strip() or "情报配图"
+            return (
+                f"未检测到 imgbed_ferry，已回退原链接：\n"
+                f"URL: {raw_url}\n"
+                f"![{final_cap}]({raw_url})"
+            )
+
+        tmp_path: Path | None = None
+        try:
+            timeout = aiohttp.ClientTimeout(total=20)
+            headers = {
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+                "Accept": "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
+            }
+            async with aiohttp.ClientSession(timeout=timeout, headers=headers) as session:
+                async with session.get(raw_url, allow_redirects=True) as resp:
+                    if resp.status != 200:
+                        return f"下载外部图片失败（HTTP {resp.status}），可跳过此图或尝试其他情报配图。"
+                    data = await resp.read()
+                    if not data or len(data) < 512:
+                        return "外部图片内容为空或过小，疑似无效图片。"
+                    if len(data) > 12 * 1024 * 1024:
+                        return "外部图片超过 12MB 限制，已跳过。"
+                    ct = (resp.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+
+            mime = self.group_archive._sniff_mime(data, fallback=ct if ct.startswith("image/") else "image/jpeg")
+            ext = self.group_archive._guess_ext(mime, raw_url.split("?")[0])
+            digest = hashlib.sha256(data).hexdigest()
+            asset_id = f"web_{int(time.time())}_{digest[:8]}"
+
+            tmp_dir = Path(tempfile.gettempdir()) / "alice_blog_web_imgs"
+            tmp_dir.mkdir(parents=True, exist_ok=True)
+            tmp_path = tmp_dir / f"{asset_id}{ext}"
+            tmp_path.write_bytes(data)
+
+            now = time.time()
+            handle = GroupImageAssetHandle(
+                source="astrbot_plugin_alice_blog",
+                asset_id=asset_id,
+                name=f"{asset_id}{ext}",
+                mime=mime,
+                size=len(data),
+                sha256=digest,
+                issued_at=now,
+                expires_at=now + 300,
+                _file_path=tmp_path,
+                metadata={"origin_url": raw_url},
+            )
+            compress = bool(self.config.get("imgbed_compress", True))
+            res = await ferry.upload_asset(
+                event,
+                handle,
+                folder=(folder or "alice-blog/news").strip(),
+                compress=compress,
+                output_format="url",
+            )
+            if not isinstance(res, dict) or not res.get("success"):
+                err = res.get("error") if isinstance(res, dict) else "未知错误"
+                return f"转存图床失败：{err}"
+            cdn_url = str(res.get("url") or "").strip()
+            if not cdn_url:
+                return "图床返回了空 URL。"
+            final_cap = caption.strip() or "官方视觉图"
+            return (
+                f"外部图片已成功转存至图床（国内秒开、永不裂图）！\n"
+                f"URL: {cdn_url}\n"
+                f"请直接把下面这行 Markdown 单独占一行插入博客正文：\n"
+                f"![{final_cap}]({cdn_url})"
+            )
+        except Exception as e:
+            return f"下载或转存外部图片异常：{e}"
+        finally:
+            if tmp_path is not None:
+                try:
+                    tmp_path.unlink(missing_ok=True)
+                except Exception:
+                    pass
 
     @filter.llm_tool(name="blog_broadcast_post")
     async def tool_blog_broadcast_post(
