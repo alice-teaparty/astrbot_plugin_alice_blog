@@ -115,6 +115,12 @@
     "default": true,
     "hint": "开启后，爱丽丝每发完一篇新文章，会按下方两份独立名单规则自动推送带封面和直达链接的播报"
   },
+  "push_show_details": {
+    "description": "群聊推送时附带完整标题、分类与摘要",
+    "type": "bool",
+    "default": false,
+    "hint": "默认关闭（简洁模式：只发开场白 + 链接，不刷屏）；开启后会额外附带 📖 标题、🏷️ 分类和 📝 摘要"
+  },
   "notify_groups": {
     "description": "全量必推群聊名单（逗号分隔）",
     "type": "string",

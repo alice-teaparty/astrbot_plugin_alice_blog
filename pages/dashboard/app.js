@@ -286,6 +286,7 @@
           <div class="ab-row" style="margin-top:12px">
             <label style="display:flex;align-items:center;gap:6px;font-size:.85rem"><input id="rc-enable" type="checkbox" ${pc.enable_group_recap !== false ? "checked" : ""} /> 开启群聊图文记忆</label>
             <label style="display:flex;align-items:center;gap:6px;font-size:.85rem"><input id="rc-autopush" type="checkbox" ${pc.auto_push_on_publish !== false ? "checked" : ""} /> 发文后自动推群</label>
+          <label style="display:flex;align-items:center;gap:6px;font-size:.85rem"><input id="rc-push-details" type="checkbox" ${pc.push_show_details ? "checked" : ""} /> 推群附带标题/分类/摘要</label>
             <button id="rc-save" class="ab-btn ab-btn-primary">保存联动配置</button>
           </div>
         </div>`;
@@ -293,6 +294,7 @@
         await apiPost("recap/config", {
           enable_group_recap: document.getElementById("rc-enable").checked,
           auto_push_on_publish: document.getElementById("rc-autopush").checked,
+        push_show_details: document.getElementById("rc-push-details").checked,
           recap_groups: document.getElementById("rc-groups").value.trim(),
           notify_groups: document.getElementById("rc-notify").value.trim(),
         });
@@ -378,6 +380,7 @@
         <div class="ab-row" style="margin-top:12px">
           <label style="display:flex;align-items:center;gap:6px;font-size:.85rem"><input id="rc-enable" type="checkbox" ${pc.enable_group_recap !== false ? "checked" : ""} /> 开启群聊图文记忆</label>
           <label style="display:flex;align-items:center;gap:6px;font-size:.85rem"><input id="rc-autopush" type="checkbox" ${pc.auto_push_on_publish !== false ? "checked" : ""} /> 发文后自动推群</label>
+          <label style="display:flex;align-items:center;gap:6px;font-size:.85rem"><input id="rc-push-details" type="checkbox" ${pc.push_show_details ? "checked" : ""} /> 推群附带标题/分类/摘要</label>
           <button id="rc-save" class="ab-btn ab-btn-primary">保存联动配置</button>
         </div>
       </div>`;
@@ -386,6 +389,7 @@
       await apiPost("recap/config", {
         enable_group_recap: document.getElementById("rc-enable").checked,
         auto_push_on_publish: document.getElementById("rc-autopush").checked,
+        push_show_details: document.getElementById("rc-push-details").checked,
         recap_groups: document.getElementById("rc-groups").value.trim(),
         notify_groups: document.getElementById("rc-notify").value.trim(),
         optional_notify_groups: document.getElementById("rc-opt-notify").value.trim(),

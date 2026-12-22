@@ -189,14 +189,17 @@ class AliceBlogPlugin(Star):
         if not targets:
             return {"sent": [], "failed": [], "skipped": "未配置推送目标群聊 (notify_groups)"}
 
-        header = intro.strip() or "🎀 爱丽丝的茶会刚刚更新了一篇新日记，快来喝茶围观吧！"
-        lines = [header, "", f"📖 《{title}》"]
-        if category:
-            lines.append(f"🏷️ 分类：{category}")
-        if description:
-            short_desc = description.strip().replace("\n", " ")[:110]
-            lines.append(f"📝 {short_desc}")
-        lines.append(f"🔗 {url}")
+        header = intro.strip() or f"🎀 爱丽丝的茶会更新了《{title}》，快来喝茶围观吧！"
+        if self.config.get("push_show_details", False):
+            lines = [header, "", f"📖 《{title}》"]
+            if category:
+                lines.append(f"🏷️ 分类：{category}")
+            if description:
+                short_desc = description.strip().replace("\n", " ")[:110]
+                lines.append(f"📝 {short_desc}")
+            lines.append(f"🔗 {url}")
+        else:
+            lines = [header, f"🔗 {url}"]
         text_msg = "\n".join(lines)
 
         sent: list[str] = []

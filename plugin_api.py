@@ -203,6 +203,7 @@ class AliceBlogWebAPI:
                         "enable_group_recap": bool(self.plugin.config.get("enable_group_recap", True)),
                         "recap_groups": str(self.plugin.config.get("recap_groups", "")),
                         "auto_push_on_publish": bool(self.plugin.config.get("auto_push_on_publish", True)),
+                    "push_show_details": bool(self.plugin.config.get("push_show_details", False)),
                         "notify_groups": str(self.plugin.config.get("notify_groups", "")),
                     },
                 }
@@ -219,6 +220,7 @@ class AliceBlogWebAPI:
                         "enable_group_recap": bool(self.plugin.config.get("enable_group_recap", True)),
                         "recap_groups": str(self.plugin.config.get("recap_groups", "")),
                         "auto_push_on_publish": bool(self.plugin.config.get("auto_push_on_publish", True)),
+                    "push_show_details": bool(self.plugin.config.get("push_show_details", False)),
                         "notify_groups": str(self.plugin.config.get("notify_groups", "")),
                     },
                 }
@@ -486,6 +488,7 @@ class AliceBlogWebAPI:
                     "recap_groups": str(self.plugin.config.get("recap_groups", "")),
                     "recap_default_messages": int(self.plugin.config.get("recap_default_messages", 300) or 300),
                     "auto_push_on_publish": bool(self.plugin.config.get("auto_push_on_publish", True)),
+                    "push_show_details": bool(self.plugin.config.get("push_show_details", False)),
                     "notify_groups": str(self.plugin.config.get("notify_groups", "")),
                     "optional_notify_groups": str(self.plugin.config.get("optional_notify_groups", "")),
                     "group_image_folder": str(self.plugin.config.get("group_image_folder", "alice-blog/recap")),
@@ -505,7 +508,7 @@ class AliceBlogWebAPI:
                     self.plugin.config["recap_default_messages"] = max(1, val)
                 except Exception:
                     pass
-            for bk in ("enable_group_recap", "auto_push_on_publish"):
+            for bk in ("enable_group_recap", "auto_push_on_publish", "push_show_details"):
                 if bk in body:
                     self.plugin.config[bk] = bool(body[bk])
             if hasattr(self.plugin.config, "save_config"):
