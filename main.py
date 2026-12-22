@@ -316,10 +316,10 @@ class AliceBlogPlugin(Star):
         if imgs:
             out.append(
                 f"\n【群聊图片清单（共 {len(imgs)} 张）】\n"
-                "💡 配图铁律（防配错图/防写错描述）：\n"
-                "1. 挑图时请严格核对每张图的「画面」描述，严禁仅凭前后聊天记录盲猜图片内容！\n"
-                "2. 如果某张图显示「未识别」，必须先调用 blog_inspect_group_image(image_id) 看清真实画面，再决定是否选用。\n"
-                "3. 确认画面贴合话题后，调用 blog_upload_group_image(image_id, caption) 上传图床，图注 caption 必须与真实画面一致。"
+                "💡 选图提示：\n"
+                "1. 挑图时请参考每张图的「画面」描述，避免仅凭前后聊天记录猜错图片内容。\n"
+                "2. 如果某张图显示「未识别」，可先调用 blog_inspect_group_image(image_id) 看一眼画面再决定是否选用。\n"
+                "3. 选好后调用 blog_upload_group_image(image_id, caption) 上传图床，图注 caption 贴合画面和语境即可，可以自由发挥吐槽或温暖表达。"
             )
             for im in imgs:
                 vis = f" | 画面：{im['vision_caption']}" if im.get("vision_caption") else " | 画面：未识别（选用前可先调 blog_inspect_group_image 查看）"
@@ -364,7 +364,7 @@ class AliceBlogPlugin(Star):
         if not vision_desc and self.config.get("enable_image_vision", True):
             umo = str(getattr(event, "unified_msg_origin", "") or "")
             vision_desc = await self._describe_group_image_safe(image_id, umo=umo)
-        vision_hint = f"\n真实画面核对：{vision_desc}（请确保正文描述与图注和此画面完全一致）" if vision_desc else ""
+        vision_hint = f"\n画面参考：{vision_desc}（正文描述与图注贴合画面即可，可自由发挥）" if vision_desc else ""
 
         # 若已上传过直接复用图床链接，避免重复上传
         if rec.get("uploaded_url"):
