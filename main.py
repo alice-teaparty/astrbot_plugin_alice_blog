@@ -316,9 +316,10 @@ class AliceBlogPlugin(Star):
         if imgs:
             out.append(
                 f"\n【群聊图片清单（共 {len(imgs)} 张）】\n"
-                "💡 强烈建议：写群聊回顾或日常随笔时，如果聊到了群里发过的图，请挑出 1~3 张最贴合的，先调用 "
-                "blog_upload_group_image(image_id, caption) 上传图床并把返回的 ![图注](url) 放进正文！"
-                "群聊图片在博客中会以高清画廊大图展示（不是小表情包），且第一张还可直接作为文章封面 cover_image。"
+                "💡 配图铁律（防配错图/防写错描述）：\n"
+                "1. 挑图时请严格核对每张图的「画面」描述，严禁仅凭前后聊天记录盲猜图片内容！\n"
+                "2. 如果某张图显示「未识别」，必须先调用 blog_inspect_group_image(image_id) 看清真实画面，再决定是否选用。\n"
+                "3. 确认画面贴合话题后，调用 blog_upload_group_image(image_id, caption) 上传图床，图注 caption 必须与真实画面一致。"
             )
             for im in imgs:
                 vis = f" | 画面：{im['vision_caption']}" if im.get("vision_caption") else " | 画面：未识别（选用前可先调 blog_inspect_group_image 查看）"
@@ -359,13 +360,18 @@ class AliceBlogPlugin(Star):
             caption.strip()
             or f"{rec.get('sender_name', '群友')} 在群里分享的画面"
         )
+        vision_desc = str(rec.get("vision_caption") or "").strip()
+        if not vision_desc and self.config.get("enable_image_vision", True):
+            umo = str(getattr(event, "unified_msg_origin", "") or "")
+            vision_desc = await self._describe_group_image_safe(image_id, umo=umo)
+        vision_hint = f"\n真实画面核对：{vision_desc}（请确保正文描述与图注和此画面完全一致）" if vision_desc else ""
 
         # 若已上传过直接复用图床链接，避免重复上传
         if rec.get("uploaded_url"):
             url = rec["uploaded_url"]
             return (
                 f"群聊图片已就绪（复用已上传链接）！\n"
-                f"URL: {url}\n"
+                f"URL: {url}{vision_hint}\n"
                 f"请直接把下面这行 Markdown 单独占一行插入博客正文：\n"
                 f"![{final_caption}]({url})"
             )
@@ -400,7 +406,7 @@ class AliceBlogPlugin(Star):
             self.group_archive.mark_image_uploaded(image_id, url)
             return (
                 f"群聊图片上传图床成功！\n"
-                f"URL: {url}\n"
+                f"URL: {url}{vision_hint}\n"
                 f"请直接把下面这行 Markdown 单独占一行插入博客正文：\n"
                 f"![{final_caption}]({url})"
             )
