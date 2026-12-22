@@ -21,7 +21,13 @@
     "description": "允许使用的标准分类（逗号分隔）",
     "type": "string",
     "default": "日常日记,晚间茶会,ACG杂谈,游戏随笔,奇思妙想,技术折腾",
-    "hint": "用于规范 AI 发文分类，防止分类无限膨胀"
+    "hint": "用于规范 AI 发文分类；开启下方开关后，爱丽丝新建的分类也会自动同步记录到这里"
+  },
+  "allow_ai_create_category": {
+    "description": "允许 AI 自主新增分类目录",
+    "type": "bool",
+    "default": true,
+    "hint": "开启后，爱丽丝发文章时若传入一个简洁的新分类名（如「新番情报」），会自动创建该分类并同步到博客左侧/右侧分类目录"
   },
   "meme_mode": {
     "description": "表情包配图模式",

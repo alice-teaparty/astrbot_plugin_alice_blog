@@ -58,8 +58,20 @@ class AliceBlogPlugin(Star):
 
     def _normalize_category(self, category: str) -> str:
         allowed = self._allowed_categories()
-        cat = (category or "").strip()
+        cat = re.sub(r"[\r\n,，/\\]+", "", (category or "").strip())
+        if not cat:
+            return str(self.config.get("default_category", "日常日记")).strip() or "日常日记"
         if cat in allowed:
+            return cat
+        if self.config.get("allow_ai_create_category", True) and 1 <= len(cat) <= 12:
+            allowed.append(cat)
+            self.config["allowed_categories"] = ",".join(allowed)
+            if hasattr(self.config, "save_config"):
+                try:
+                    self.config.save_config()
+                except Exception:
+                    pass
+            logger.info(f"[alice_blog] 爱丽丝自动新增了博客分类目录：{cat}")
             return cat
         return str(self.config.get("default_category", "日常日记")).strip() or "日常日记"
 
@@ -578,7 +590,7 @@ class AliceBlogPlugin(Star):
         Args:
             title(string): 文章标题，简洁有画面感
             content(string): Markdown 正文，支持 ## 章节标题、群聊截图大图注、表情包贴纸、> [!TIP] 提示框等
-            category(string): 分类，可选：日常日记、晚间茶会、ACG杂谈、游戏随笔、奇思妙想、技术折腾
+            category(string): 分类（优先使用已有分类：日常日记、晚间茶会、ACG杂谈、游戏随笔、奇思妙想、技术折腾；如有新栏目需求，也可直接传入简洁的新分类名如「新番情报」，会自动创建新分类目录）
             tags(string): 标签，用逗号分隔，最多 5 个，例如 "茶会,群聊日记,周末"
             description(string): 一句话摘要（可选，留空自动提取）
             cover_image(string): 封面图 URL（可选；留空时会自动提取正文中第一张非表情包大图作为封面）
