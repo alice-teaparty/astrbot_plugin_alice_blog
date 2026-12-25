@@ -1,15 +1,33 @@
 from __future__ import annotations
 
+import asyncio
 import base64
 import io
+import json
+import sqlite3
 from pathlib import Path
 from typing import Any
-
-from quart import jsonify, request, send_file
+from urllib.parse import urlsplit
 
 from astrbot.api import logger
+from quart import jsonify, request, send_file
+
+from .banners import upload_banner
+from .blog_client import BlogAPIError
+from .media import read_limited
 
 PLUGIN_NAME = "astrbot_plugin_alice_blog"
+
+REQUEST_ERRORS = (
+    BlogAPIError,
+    ValueError,
+    TypeError,
+    KeyError,
+    AttributeError,
+    OSError,
+    sqlite3.Error,
+    RuntimeError,
+)
 
 CRON_TEMPLATES = [
     {
@@ -130,6 +148,7 @@ class AliceBlogWebAPI:
 
     def __init__(self, plugin: Any):
         self.plugin = plugin
+        self._thumbnail_slots = asyncio.Semaphore(2)
 
     def register(self) -> None:
         ctx = self.plugin.context
@@ -152,19 +171,67 @@ class AliceBlogWebAPI:
             ("/friends", self.list_friends, ["GET"], "获取友链列表"),
             ("/friends/add", self.add_friend, ["POST"], "新增友链"),
             ("/friends/delete", self.delete_friend, ["POST"], "删除友链"),
+            ("/banners", self.get_banners, ["GET"], "查看双端轮播图"),
+            ("/banners/save", self.save_banners, ["POST"], "保存指定设备的轮播图"),
+            (
+                "/banners/upload",
+                self.upload_banner,
+                ["POST"],
+                "上传轮播图片至已配置的图床",
+            ),
             ("/settings", self.get_settings, ["GET"], "获取站点设置"),
             ("/settings/save", self.save_settings, ["POST"], "更新站点设置"),
             ("/anime/sync", self.sync_anime, ["POST"], "同步 Bangumi 追番"),
-            ("/memes/status", self.meme_status, ["GET"], "获取双模式表情包状态、通用池与上云记录"),
-            ("/memes/config", self.save_meme_config, ["POST"], "保存表情包模式与通用池"),
-            ("/memes/test", self.test_meme, ["POST"], "在线试搜表情包（支持通用池与 Magpie）"),
-            ("/memes/health", self.check_meme_health, ["POST"], "批量检测通用表情池图片链接健康度"),
-            ("/memes/cache/delete", self.delete_meme_cache, ["POST"], "清理 Magpie 上云直链缓存"),
-            ("/memes/collect", self.collect_meme, ["POST"], "将已有图床链接收藏进通用表情池"),
+            (
+                "/memes/status",
+                self.meme_status,
+                ["GET"],
+                "获取双模式表情包状态、通用池与上云记录",
+            ),
+            (
+                "/memes/config",
+                self.save_meme_config,
+                ["POST"],
+                "保存表情包模式与通用池",
+            ),
+            (
+                "/memes/test",
+                self.test_meme,
+                ["POST"],
+                "在线试搜表情包（支持通用池与 Magpie）",
+            ),
+            (
+                "/memes/health",
+                self.check_meme_health,
+                ["POST"],
+                "批量检测通用表情池图片链接健康度",
+            ),
+            (
+                "/memes/cache/delete",
+                self.delete_meme_cache,
+                ["POST"],
+                "清理 Magpie 上云直链缓存",
+            ),
+            (
+                "/memes/collect",
+                self.collect_meme,
+                ["POST"],
+                "将已有图床链接收藏进通用表情池",
+            ),
             ("/recap/status", self.recap_status, ["GET"], "获取群聊图文采集与推送状态"),
-            ("/recap/config", self.save_recap_config, ["POST"], "保存群聊采集与自动推送配置"),
+            (
+                "/recap/config",
+                self.save_recap_config,
+                ["POST"],
+                "保存群聊采集与自动推送配置",
+            ),
             ("/recap/feed", self.recap_feed, ["GET"], "获取群聊图文时间线与图片画廊"),
-            ("/recap/thumb", self.recap_thumb, ["GET"], "以 data URL 返回群聊图片安全缩略图"),
+            (
+                "/recap/thumb",
+                self.recap_thumb,
+                ["GET"],
+                "以 data URL 返回群聊图片安全缩略图",
+            ),
             ("/recap/image", self.recap_image, ["GET"], "安全读取群聊缓存图片原图"),
             ("/recap/cleanup", self.recap_cleanup, ["POST"], "手动清理过期群聊缓存"),
             ("/templates", self.get_templates, ["GET"], "获取推荐定时任务模板"),
@@ -177,8 +244,16 @@ class AliceBlogWebAPI:
                     methods,
                     desc,
                 )
-            except Exception as e:
-                logger.error(f"[alice_blog] 注册 WebAPI {path} 失败: {e}")
+            except (
+                TypeError,
+                AttributeError,
+                ValueError,
+                RuntimeError,
+                LookupError,
+            ) as e:
+                logger.error(
+                    f"[alice_blog] 注册 WebAPI {path} 失败: {type(e).__name__}"
+                )
 
     def _ok(self, data: Any = None):
         return jsonify({"status": "ok", "data": data})
@@ -186,45 +261,64 @@ class AliceBlogWebAPI:
     def _err(self, msg: str, code: int = 400):
         return jsonify({"status": "error", "message": msg}), code
 
+    def _request_error(self, exc: Exception):
+        if isinstance(exc, BlogAPIError):
+            return self._err(str(exc), exc.status if 400 <= exc.status <= 599 else 502)
+        if isinstance(exc, (ValueError, TypeError, KeyError, AttributeError)):
+            return self._err("请检查提交的字段和格式。")
+        logger.warning(f"[alice_blog] 管理操作未完成：{type(exc).__name__}")
+        return self._err("操作暂时无法完成，请稍后重试。", 503)
+
     async def overview(self):
-        recap = self.plugin.group_archive.get_summary_stats()
+        cfg = self.plugin.config
+        data = {
+            "connected": False,
+            "blog_url": self.plugin.client.base_url,
+            "meme": await asyncio.to_thread(self.plugin.meme_service.get_status),
+            "recap": await asyncio.to_thread(
+                self.plugin.group_archive.get_summary_stats
+            ),
+            "vision": self.plugin.vision_status(),
+            "delivery_failures": await asyncio.to_thread(
+                self.plugin.deliveries.recent_failures
+            ),
+            "categories": self.plugin._allowed_categories(),
+            "default_category": str(cfg.get("default_category", "日常日记")),
+            "push_config": {
+                key: cfg.get(key, default)
+                for key, default in {
+                    "enable_group_recap": True,
+                    "recap_groups": "",
+                    "recap_default_messages": 300,
+                    "auto_push_on_publish": True,
+                    "push_show_details": False,
+                    "notify_groups": "",
+                    "optional_notify_groups": "",
+                }.items()
+            },
+        }
         try:
-            health = await self.plugin.client.health()
-            stats = await self.plugin.client.stats()
-            return self._ok(
-                {
-                    "connected": True,
-                    "blog_url": self.plugin.client.base_url,
-                    "health": health,
-                    "stats": stats,
-                    "meme": self.plugin.meme_service.get_status(),
-                    "recap": recap,
-                    "push_config": {
-                        "enable_group_recap": bool(self.plugin.config.get("enable_group_recap", True)),
-                        "recap_groups": str(self.plugin.config.get("recap_groups", "")),
-                        "auto_push_on_publish": bool(self.plugin.config.get("auto_push_on_publish", True)),
-                    "push_show_details": bool(self.plugin.config.get("push_show_details", False)),
-                        "notify_groups": str(self.plugin.config.get("notify_groups", "")),
-                    },
-                }
+            health, stats = await asyncio.gather(
+                self.plugin.client.health(), self.plugin.client.stats()
             )
-        except Exception as e:
-            return self._ok(
-                {
-                    "connected": False,
-                    "blog_url": self.plugin.client.base_url,
-                    "error": str(e),
-                    "meme": self.plugin.meme_service.get_status(),
-                    "recap": recap,
-                    "push_config": {
-                        "enable_group_recap": bool(self.plugin.config.get("enable_group_recap", True)),
-                        "recap_groups": str(self.plugin.config.get("recap_groups", "")),
-                        "auto_push_on_publish": bool(self.plugin.config.get("auto_push_on_publish", True)),
-                    "push_show_details": bool(self.plugin.config.get("push_show_details", False)),
-                        "notify_groups": str(self.plugin.config.get("notify_groups", "")),
-                    },
-                }
+            data.update(connected=True, health=health, stats=stats)
+            data["categories"] = list(
+                dict.fromkeys(
+                    [
+                        data["default_category"],
+                        *data["categories"],
+                        *(
+                            row["name"]
+                            for row in stats.get("categories", [])
+                            if row.get("name")
+                        ),
+                    ]
+                )
             )
+        except BlogAPIError as e:
+            data["error"] = str(e)
+            data["availability"] = e.reason
+        return self._ok(data)
 
     async def list_posts(self):
         try:
@@ -232,22 +326,17 @@ class AliceBlogWebAPI:
             limit = int(request.args.get("limit", 15))
             category = request.args.get("category", "").strip() or None
             q = request.args.get("q", "").strip()
-            if q:
-                res = await self.plugin.client.search_posts(q, limit=30)
-                return self._ok(
-                    {
-                        "posts": res.get("posts", []),
-                        "total": len(res.get("posts", [])),
-                        "page": 1,
-                        "totalPages": 1,
-                    }
-                )
             res = await self.plugin.client.list_posts(
-                page=page, limit=limit, category=category, include_draft=True
+                page=page,
+                limit=limit,
+                category=category,
+                include_draft=True,
+                query=q,
+                status=request.args.get("status", ""),
             )
             return self._ok(res)
-        except Exception as e:
-            return self._err(str(e))
+        except REQUEST_ERRORS as exc:
+            return self._request_error(exc)
 
     async def get_post(self):
         slug = request.args.get("slug", "").strip()
@@ -255,20 +344,16 @@ class AliceBlogWebAPI:
             return self._err("缺少 slug")
         try:
             return self._ok(await self.plugin.client.get_post(slug))
-        except Exception as e:
-            return self._err(str(e))
+        except REQUEST_ERRORS as exc:
+            return self._request_error(exc)
 
     async def save_post(self):
         try:
             body = await request.get_json(silent=True) or {}
             orig_slug = str(body.pop("orig_slug", "") or "").strip()
-            if orig_slug:
-                res = await self.plugin.client.update_post(orig_slug, body)
-            else:
-                res = await self.plugin.client.create_post(body)
-            return self._ok(res)
-        except Exception as e:
-            return self._err(str(e))
+            return self._ok(await self.plugin.save_post(body, orig_slug=orig_slug))
+        except REQUEST_ERRORS as exc:
+            return self._request_error(exc)
 
     async def delete_post(self):
         try:
@@ -277,8 +362,8 @@ class AliceBlogWebAPI:
             if not slug:
                 return self._err("缺少 slug")
             return self._ok(await self.plugin.client.delete_post(slug))
-        except Exception as e:
-            return self._err(str(e))
+        except REQUEST_ERRORS as exc:
+            return self._request_error(exc)
 
     async def broadcast_post(self):
         try:
@@ -288,7 +373,10 @@ class AliceBlogWebAPI:
             if not slug:
                 return self._err("缺少 slug")
             post = await self.plugin.client.get_post(slug)
-            url = f"{self.plugin.client.base_url}/posts/{post['slug']}"
+            if post.get("draft"):
+                return self._err("草稿不能推送，请先发布。", 409)
+            url = self.plugin._post_url(post["slug"])
+            retry = bool(body.get("retry_failed"))
             res = await self.plugin.broadcast_post_to_groups(
                 title=post.get("title", slug),
                 url=url,
@@ -296,18 +384,24 @@ class AliceBlogWebAPI:
                 description=post.get("description", ""),
                 cover_image=post.get("cover_image", ""),
                 intro=intro,
+                target_groups=await asyncio.to_thread(
+                    self.plugin.deliveries.failed, url
+                )
+                if retry
+                else None,
+                automatic=retry,
             )
             return self._ok(res)
-        except Exception as e:
-            return self._err(str(e))
+        except REQUEST_ERRORS as exc:
+            return self._request_error(exc)
 
     async def list_comments(self):
         try:
             unread = request.args.get("unread", "0") == "1"
             res = await self.plugin.client.list_comments(unread=unread, limit=60)
             return self._ok(res)
-        except Exception as e:
-            return self._err(str(e))
+        except REQUEST_ERRORS as exc:
+            return self._request_error(exc)
 
     async def reply_comment(self):
         try:
@@ -317,119 +411,226 @@ class AliceBlogWebAPI:
             if not cid or not content:
                 return self._err("评论 ID 与回复内容不能为空")
             return self._ok(await self.plugin.client.reply_comment(cid, content))
-        except Exception as e:
-            return self._err(str(e))
+        except REQUEST_ERRORS as exc:
+            return self._request_error(exc)
 
     async def delete_comment(self):
         try:
             body = await request.get_json(silent=True) or {}
             cid = int(body.get("id", 0))
             return self._ok(await self.plugin.client.delete_comment(cid))
-        except Exception as e:
-            return self._err(str(e))
+        except REQUEST_ERRORS as exc:
+            return self._request_error(exc)
 
     async def list_pages(self):
         try:
             return self._ok(await self.plugin.client.list_pages())
-        except Exception as e:
-            return self._err(str(e))
+        except REQUEST_ERRORS as exc:
+            return self._request_error(exc)
 
     async def save_page(self):
         try:
             body = await request.get_json(silent=True) or {}
             return self._ok(await self.plugin.client.upsert_page(body))
-        except Exception as e:
-            return self._err(str(e))
+        except REQUEST_ERRORS as exc:
+            return self._request_error(exc)
 
     async def delete_page(self):
         try:
             body = await request.get_json(silent=True) or {}
-            return self._ok(await self.plugin.client.delete_page(str(body.get("slug", ""))))
-        except Exception as e:
-            return self._err(str(e))
+            return self._ok(
+                await self.plugin.client.delete_page(str(body.get("slug", "")))
+            )
+        except REQUEST_ERRORS as exc:
+            return self._request_error(exc)
 
     async def list_widgets(self):
         try:
             return self._ok(await self.plugin.client.list_widgets())
-        except Exception as e:
-            return self._err(str(e))
+        except REQUEST_ERRORS as exc:
+            return self._request_error(exc)
 
     async def save_widget(self):
         try:
             body = await request.get_json(silent=True) or {}
             return self._ok(await self.plugin.client.upsert_widget(body))
-        except Exception as e:
-            return self._err(str(e))
+        except REQUEST_ERRORS as exc:
+            return self._request_error(exc)
 
     async def delete_widget(self):
         try:
             body = await request.get_json(silent=True) or {}
-            return self._ok(await self.plugin.client.delete_widget(str(body.get("widget_key", ""))))
-        except Exception as e:
-            return self._err(str(e))
+            return self._ok(
+                await self.plugin.client.delete_widget(str(body.get("widget_key", "")))
+            )
+        except REQUEST_ERRORS as exc:
+            return self._request_error(exc)
 
     async def list_friends(self):
         try:
             return self._ok(await self.plugin.client.list_friends())
-        except Exception as e:
-            return self._err(str(e))
+        except REQUEST_ERRORS as exc:
+            return self._request_error(exc)
 
     async def add_friend(self):
         try:
             body = await request.get_json(silent=True) or {}
             return self._ok(await self.plugin.client.add_friend(body))
-        except Exception as e:
-            return self._err(str(e))
+        except REQUEST_ERRORS as exc:
+            return self._request_error(exc)
 
     async def delete_friend(self):
         try:
             body = await request.get_json(silent=True) or {}
-            return self._ok(await self.plugin.client.delete_friend(int(body.get("id", 0))))
-        except Exception as e:
-            return self._err(str(e))
+            return self._ok(
+                await self.plugin.client.delete_friend(int(body.get("id", 0)))
+            )
+        except REQUEST_ERRORS as exc:
+            return self._request_error(exc)
+
+    def _banner_ferry(self):
+        return self.plugin.meme_service._get_plugin_instance(
+            "astrbot_plugin_imgbed_ferry"
+        )
+
+    async def get_banners(self):
+        try:
+            data = await self.plugin.client.get_banners()
+            data["upload"] = callable(
+                getattr(self._banner_ferry(), "upload_asset", None)
+            )
+            data["base_url"] = self.plugin.client.base_url
+            return self._ok(data)
+        except REQUEST_ERRORS as exc:
+            return self._request_error(exc)
+
+    async def save_banners(self):
+        try:
+            body = await request.get_json(silent=True) or {}
+            edit = {
+                "version": body.get("version"),
+                "action": "save",
+                "items": body.get("items"),
+            }
+            return self._ok(
+                await self.plugin.client.edit_banners(body.get("device"), edit)
+            )
+        except REQUEST_ERRORS as exc:
+            return self._request_error(exc)
+
+    async def upload_banner(self):
+        try:
+            body = await request.get_json(silent=True) or {}
+            url = await upload_banner(self._banner_ferry(), body.get("data"))
+            return self._ok({"url": url})
+        except REQUEST_ERRORS as exc:
+            return self._request_error(exc)
 
     async def get_settings(self):
         try:
             return self._ok(await self.plugin.client.get_settings())
-        except Exception as e:
-            return self._err(str(e))
+        except REQUEST_ERRORS as exc:
+            return self._request_error(exc)
 
     async def save_settings(self):
         try:
             body = await request.get_json(silent=True) or {}
             return self._ok(await self.plugin.client.update_settings(body))
-        except Exception as e:
-            return self._err(str(e))
+        except REQUEST_ERRORS as exc:
+            return self._request_error(exc)
 
     async def sync_anime(self):
         try:
             return self._ok(await self.plugin.client.sync_anime())
-        except Exception as e:
-            return self._err(str(e))
+        except REQUEST_ERRORS as exc:
+            return self._request_error(exc)
 
     async def meme_status(self):
         return self._ok(
             {
-                "status": self.plugin.meme_service.get_status(),
+                "status": await asyncio.to_thread(self.plugin.meme_service.get_status),
                 "pool": self.plugin.meme_service.get_builtin_pool(),
-                "cloud_cache": self.plugin.meme_service.list_cloud_cache(limit=40),
+                "cloud_cache": await asyncio.to_thread(
+                    self.plugin.meme_service.list_cloud_cache, limit=40
+                ),
             }
         )
 
+    def _apply_config(self, changes: dict[str, Any]) -> None:
+        """Only expose a fully validated update. Roll back memory on a failed save."""
+        if not changes:
+            return
+        config = self.plugin.config
+        previous = {key: config[key] for key in changes if key in config}
+        persisted = False
+        try:
+            config.update(changes)
+            if hasattr(config, "save_config"):
+                config.save_config()
+            persisted = True
+        finally:
+            if not persisted:
+                for key in changes.keys() - previous.keys():
+                    config.pop(key, None)
+                config.update(previous)
+
+    @staticmethod
+    def _image_url(value: Any) -> bool:
+        if not isinstance(value, str):
+            return False
+        parsed = urlsplit(value.strip())
+        return parsed.scheme in ("http", "https") and bool(parsed.hostname)
+
     async def save_meme_config(self):
         try:
-            body = await request.get_json(silent=True) or {}
-            if "mode" in body and body["mode"] in ("auto", "magpie_ferry", "builtin_pool", "disabled"):
-                self.plugin.config["meme_mode"] = body["mode"]
+            body = await request.get_json(silent=True)
+            if not isinstance(body, dict):
+                return self._err("需要对象格式的表情配置。")
+            changes = {}
+            if "mode" in body:
+                if body["mode"] not in (
+                    "auto",
+                    "magpie_ferry",
+                    "builtin_pool",
+                    "disabled",
+                ):
+                    return self._err("未知的表情包模式。")
+                changes["meme_mode"] = body["mode"]
             if "imgbed_folder" in body:
-                self.plugin.config["imgbed_folder"] = str(body["imgbed_folder"]).strip()
-            if "pool" in body and isinstance(body["pool"], list):
-                self.plugin.meme_service.save_builtin_pool(body["pool"])
-            elif hasattr(self.plugin.config, "save_config"):
-                self.plugin.config.save_config()
-            return self._ok({"status": self.plugin.meme_service.get_status()})
-        except Exception as e:
-            return self._err(str(e))
+                if not isinstance(body["imgbed_folder"], str):
+                    return self._err("请填写图床目录。")
+                changes["imgbed_folder"] = body["imgbed_folder"].strip()
+            if "pool" in body:
+                pool = body["pool"]
+                if not isinstance(pool, list):
+                    return self._err("表情池必须是 JSON 数组。")
+                for i, item in enumerate(pool, 1):
+                    if not isinstance(item, dict) or not self._image_url(
+                        item.get("url")
+                    ):
+                        return self._err(
+                            f"第 {i} 项需要有效的 HTTP 或 HTTPS 图片地址。"
+                        )
+                    tags = item.get("tags", [])
+                    if not isinstance(tags, list) or not all(
+                        isinstance(t, str) for t in tags
+                    ):
+                        return self._err(f"第 {i} 项的 tags 必须是字符串数组。")
+                    if any(
+                        not isinstance(item.get(k, ""), str)
+                        for k in ("name", "emotion", "caption")
+                    ):
+                        return self._err(f"第 {i} 项的名称、情绪和图注应为文本。")
+                    item["url"] = item["url"].strip()
+                changes["builtin_meme_pool"] = json.dumps(
+                    pool, ensure_ascii=False, indent=2
+                )
+            self._apply_config(changes)
+            return self._ok(
+                {"status": await asyncio.to_thread(self.plugin.meme_service.get_status)}
+            )
+        except REQUEST_ERRORS as exc:
+            return self._request_error(exc)
 
     async def test_meme(self):
         try:
@@ -438,135 +639,176 @@ class AliceBlogWebAPI:
             caption = str(body.get("caption", "")).strip()
             source = str(body.get("source", "builtin")).strip().lower()
             if source == "magpie":
-                res = await self.plugin.meme_service.search_magpie_preview(query, limit=6)
+                res = await self.plugin.meme_service.search_magpie_preview(
+                    query, limit=6
+                )
                 return self._ok({"source": "magpie", **res})
-            res = self.plugin.meme_service._pick_via_builtin_pool(query, caption=caption)
+            res = self.plugin.meme_service._pick_via_builtin_pool(
+                query, caption=caption
+            )
             return self._ok({"source": "builtin", **res})
-        except Exception as e:
-            return self._err(str(e))
+        except REQUEST_ERRORS as exc:
+            return self._request_error(exc)
 
     async def check_meme_health(self):
         try:
             results = await self.plugin.meme_service.check_pool_health()
             broken = sum(1 for r in results if not r.get("ok"))
-            return self._ok({"results": results, "total": len(results), "broken": broken})
-        except Exception as e:
-            return self._err(str(e))
+            return self._ok(
+                {"results": results, "total": len(results), "broken": broken}
+            )
+        except REQUEST_ERRORS as exc:
+            return self._request_error(exc)
 
     async def delete_meme_cache(self):
         try:
             body = await request.get_json(silent=True) or {}
             eid = str(body.get("emoji_id", "")).strip()
-            removed = self.plugin.meme_service.delete_cloud_cache(eid)
+            removed = await asyncio.to_thread(
+                self.plugin.meme_service.delete_cloud_cache, eid
+            )
             return self._ok({"removed": removed})
-        except Exception as e:
-            return self._err(str(e))
+        except REQUEST_ERRORS as exc:
+            return self._request_error(exc)
 
     async def collect_meme(self):
         try:
             body = await request.get_json(silent=True) or {}
             url = str(body.get("url", "")).strip()
-            if not url:
-                return self._err("缺少图片 URL")
+            if not self._image_url(url):
+                return self._err("请填写有效的 HTTP 或 HTTPS 图片地址。")
             name = str(body.get("name", "")).strip() or "收藏表情"
             emotion = str(body.get("emotion", "")).strip() or "日常"
             caption = str(body.get("caption", "")).strip() or name
-            tags = [t.strip() for t in emotion.replace("，", ",").split(",") if t.strip()]
+            tags = [
+                t.strip() for t in emotion.replace("，", ",").split(",") if t.strip()
+            ]
             pool = self.plugin.meme_service.add_to_builtin_pool(
-                {"name": name, "emotion": emotion, "tags": tags, "url": url, "caption": caption}
+                {
+                    "name": name,
+                    "emotion": emotion,
+                    "tags": tags,
+                    "url": url,
+                    "caption": caption,
+                }
             )
             return self._ok({"count": len(pool)})
-        except Exception as e:
-            return self._err(str(e))
+        except REQUEST_ERRORS as exc:
+            return self._request_error(exc)
 
     async def recap_status(self):
         return self._ok(
             {
-                "stats": self.plugin.group_archive.get_summary_stats(),
+                "stats": await asyncio.to_thread(
+                    self.plugin.group_archive.get_summary_stats
+                ),
+                "vision": self.plugin.vision_status(),
                 "config": {
-                    "enable_group_recap": bool(self.plugin.config.get("enable_group_recap", True)),
+                    "enable_group_recap": bool(
+                        self.plugin.config.get("enable_group_recap", True)
+                    ),
                     "recap_groups": str(self.plugin.config.get("recap_groups", "")),
-                    "recap_default_messages": int(self.plugin.config.get("recap_default_messages", 300) or 300),
-                    "auto_push_on_publish": bool(self.plugin.config.get("auto_push_on_publish", True)),
-                    "push_show_details": bool(self.plugin.config.get("push_show_details", False)),
+                    "recap_default_messages": int(
+                        self.plugin.config.get("recap_default_messages", 300) or 300
+                    ),
+                    "auto_push_on_publish": bool(
+                        self.plugin.config.get("auto_push_on_publish", True)
+                    ),
+                    "push_show_details": bool(
+                        self.plugin.config.get("push_show_details", False)
+                    ),
                     "notify_groups": str(self.plugin.config.get("notify_groups", "")),
-                    "optional_notify_groups": str(self.plugin.config.get("optional_notify_groups", "")),
-                    "group_image_folder": str(self.plugin.config.get("group_image_folder", "alice-blog/recap")),
+                    "optional_notify_groups": str(
+                        self.plugin.config.get("optional_notify_groups", "")
+                    ),
+                    "group_image_folder": str(
+                        self.plugin.config.get("group_image_folder", "alice-blog/recap")
+                    ),
                 },
             }
         )
 
     async def save_recap_config(self):
         try:
-            body = await request.get_json(silent=True) or {}
-            for k in ("recap_groups", "notify_groups", "optional_notify_groups", "group_image_folder"):
-                if k in body:
-                    self.plugin.config[k] = str(body[k]).strip()
+            body = await request.get_json(silent=True)
+            if not isinstance(body, dict):
+                return self._err("需要对象格式的回顾配置。")
+            changes = {}
+            for key in (
+                "recap_groups",
+                "notify_groups",
+                "optional_notify_groups",
+                "group_image_folder",
+            ):
+                if key in body:
+                    if not isinstance(body[key], str):
+                        return self._err("群聊名单和目录应为文本。")
+                    changes[key] = body[key].strip()
             if "recap_default_messages" in body:
-                try:
-                    val = int(body["recap_default_messages"])
-                    self.plugin.config["recap_default_messages"] = max(1, val)
-                except Exception:
-                    pass
-            for bk in ("enable_group_recap", "auto_push_on_publish", "push_show_details"):
-                if bk in body:
-                    self.plugin.config[bk] = bool(body[bk])
-            if hasattr(self.plugin.config, "save_config"):
-                self.plugin.config.save_config()
+                count = str(body["recap_default_messages"]).strip()
+                if not count.isdecimal() or int(count) < 1:
+                    return self._err("回顾条数必须是正整数。")
+                changes["recap_default_messages"] = int(count)
+            for key in (
+                "enable_group_recap",
+                "auto_push_on_publish",
+                "push_show_details",
+            ):
+                if key in body:
+                    if not isinstance(body[key], bool):
+                        return self._err("开关应为布尔值。")
+                    changes[key] = body[key]
+            self._apply_config(changes)
             return self._ok({"ok": True})
-        except Exception as e:
-            return self._err(str(e))
+        except REQUEST_ERRORS as exc:
+            return self._request_error(exc)
 
     async def _resolve_group_names(self, group_ids: list[str]) -> dict[str, str]:
         """尝试从当前在线的机器人平台（如 OneBot/NapCat/aiocqhttp）获取群名称，失败时安全忽略。"""
         names: dict[str, str] = {}
         if not group_ids:
             return names
-        try:
-            pm = getattr(self.plugin.context, "platform_manager", None)
-            platforms = getattr(pm, "platform_insts", None) or []
-            for p in platforms:
-                client = getattr(p, "bot", None) or getattr(p, "client", None)
-                if not client:
-                    continue
-                # 优先批量拉取 get_group_list（OneBot v11）
-                get_list = getattr(client, "get_group_list", None) or (
-                    getattr(getattr(client, "api", None), "call_action", None)
-                )
-                if callable(getattr(client, "get_group_list", None)):
-                    try:
-                        gl = await client.get_group_list()
-                        if isinstance(gl, list):
-                            for item in gl:
-                                gid = str(item.get("group_id") or "")
-                                gname = str(item.get("group_name") or "").strip()
-                                if gid and gname:
-                                    names[gid] = gname
-                    except Exception:
-                        pass
-                elif callable(get_list):
-                    try:
-                        gl = await get_list("get_group_list")
-                        if isinstance(gl, list):
-                            for item in gl:
-                                gid = str(item.get("group_id") or "")
-                                gname = str(item.get("group_name") or "").strip()
-                                if gid and gname:
-                                    names[gid] = gname
-                    except Exception:
-                        pass
-        except Exception:
-            pass
+        pm = getattr(self.plugin.context, "platform_manager", None)
+        platforms = getattr(pm, "platform_insts", None) or []
+
+        async def fetch_names(platform):
+            client = getattr(platform, "bot", None) or getattr(platform, "client", None)
+            get_list = getattr(client, "get_group_list", None)
+            call_action = getattr(getattr(client, "api", None), "call_action", None)
+            try:
+                if callable(get_list):
+                    groups = await asyncio.wait_for(get_list(), timeout=3)
+                elif callable(call_action):
+                    groups = await asyncio.wait_for(
+                        call_action("get_group_list"), timeout=3
+                    )
+                else:
+                    return
+                for group in groups if isinstance(groups, list) else ():
+                    if not isinstance(group, dict):
+                        continue
+                    gid = str(group.get("group_id") or "")
+                    label = str(group.get("group_name") or "").strip()
+                    if gid in group_ids and label:
+                        names[gid] = label
+            except Exception as exc:  # noqa: BLE001 - adapter-specific group lookup is optional
+                logger.debug(f"[alice_blog] 平台群名暂不可用：{type(exc).__name__}")
+
+        await asyncio.gather(*(fetch_names(platform) for platform in platforms))
         return names
 
     async def recap_feed(self):
         try:
             hours = int(request.args.get("hours", 24))
             group_id = request.args.get("group_id", "").strip()
-            data = self.plugin.group_archive.get_recap(
-                hours=hours, group_id=group_id, max_messages=80, max_images=40
+            data = await asyncio.to_thread(
+                self.plugin.group_archive.get_recap,
+                hours=hours,
+                group_id=group_id,
+                max_messages=80,
+                max_images=40,
             )
-            stats = self.plugin.group_archive.get_summary_stats()
+            stats = await asyncio.to_thread(self.plugin.group_archive.get_summary_stats)
             known = stats["known_groups"]
             group_names = await self._resolve_group_names(known)
             return self._ok(
@@ -577,14 +819,16 @@ class AliceBlogWebAPI:
                     "group_names": group_names,
                 }
             )
-        except Exception as e:
-            return self._err(str(e))
+        except REQUEST_ERRORS as exc:
+            return self._request_error(exc)
 
     async def recap_thumb(self):
         image_id = request.args.get("image_id", "").strip()
         if not image_id:
             return self._err("缺少 image_id", 400)
-        rec = self.plugin.group_archive.get_image_record(image_id)
+        rec = await asyncio.to_thread(
+            self.plugin.group_archive.get_image_record, image_id
+        )
         if not rec:
             return self._err("图片不存在", 404)
         p = Path(str(rec.get("local_path") or "")).resolve()
@@ -596,34 +840,44 @@ class AliceBlogWebAPI:
         if not p.is_file():
             return self._err("图片已过期清理", 404)
 
-        raw = p.read_bytes()
-        mime = str(rec.get("mime") or "image/jpeg")
+        async with self._thumbnail_slots:
+            try:
+                url = await asyncio.to_thread(self._thumbnail, p)
+            except (OSError, ValueError, ImportError, SyntaxError) as exc:
+                logger.debug(f"[alice_blog] 缩略图生成失败：{type(exc).__name__}")
+                return self._err("无法生成预览，请检查图片格式、大小和 Pillow。", 422)
+        return self._ok({"url": url})
+
+    @staticmethod
+    def _thumbnail(path: Path) -> str:
+        from PIL import Image, ImageOps
+
+        raw = read_limited(path, 8 * 1024 * 1024)
+        if not raw:
+            raise ValueError("图片文件不可用")
         try:
-            from PIL import Image as PILImage
-
-            with PILImage.open(io.BytesIO(raw)) as im:
-                im.thumbnail((420, 420))
-                if im.mode not in ("RGB", "RGBA"):
-                    im = im.convert("RGB")
+            with Image.open(io.BytesIO(raw)) as original:
+                if original.width * original.height > 24000000:
+                    raise ValueError("图片尺寸过大")
+                original.thumbnail((420, 420))
+                image = ImageOps.exif_transpose(original)
+                alpha = "A" in image.getbands() or "transparency" in image.info
                 buf = io.BytesIO()
-                if im.mode == "RGBA":
-                    im.save(buf, format="WEBP", quality=78)
-                    mime = "image/webp"
-                else:
-                    im.save(buf, format="JPEG", quality=78)
-                    mime = "image/jpeg"
-                raw = buf.getvalue()
-        except Exception:
-            pass
-
-        b64 = base64.b64encode(raw).decode("ascii")
-        return self._ok({"url": f"data:{mime};base64,{b64}"})
+                mime = "image/png" if alpha else "image/jpeg"
+                image.convert("RGBA" if alpha else "RGB").save(
+                    buf, format="PNG" if alpha else "JPEG", quality=78
+                )
+        except Image.DecompressionBombError as exc:
+            raise ValueError("图片尺寸过大") from exc
+        return f"data:{mime};base64,{base64.b64encode(buf.getvalue()).decode('ascii')}"
 
     async def recap_image(self):
         image_id = request.args.get("image_id", "").strip()
         if not image_id:
             return self._err("缺少 image_id", 400)
-        rec = self.plugin.group_archive.get_image_record(image_id)
+        rec = await asyncio.to_thread(
+            self.plugin.group_archive.get_image_record, image_id
+        )
         if not rec:
             return self._err("图片不存在", 404)
         p = Path(str(rec.get("local_path") or "")).resolve()
@@ -639,11 +893,15 @@ class AliceBlogWebAPI:
     async def recap_cleanup(self):
         try:
             body = await request.get_json(silent=True) or {}
-            days = int(body.get("days", self.plugin.config.get("recap_retention_days", 3) or 3))
-            removed = self.plugin.group_archive.cleanup_expired(retention_days=days)
+            days = int(
+                body.get("days", self.plugin.config.get("recap_retention_days", 3) or 3)
+            )
+            removed = await asyncio.to_thread(
+                self.plugin.group_archive.cleanup_expired, retention_days=days
+            )
             return self._ok({"removed": removed})
-        except Exception as e:
-            return self._err(str(e))
+        except REQUEST_ERRORS as exc:
+            return self._request_error(exc)
 
     async def get_templates(self):
         return self._ok({"templates": CRON_TEMPLATES})

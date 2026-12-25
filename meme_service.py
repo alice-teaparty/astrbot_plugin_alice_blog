@@ -6,17 +6,18 @@ import random
 import sqlite3
 import time
 from collections import deque
-from datetime import datetime
+from collections.abc import Iterator
+from contextlib import closing, contextmanager
+from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 import aiohttp
-
 from astrbot.api import logger
 
 try:
     from astrbot.api.star import StarTools
-except Exception:
+except ImportError:
     StarTools = None
 
 
@@ -31,11 +32,13 @@ class MemeService:
     3. auto: 优先 magpie_ferry，不可用或无命中时自动平滑降级到 builtin_pool
     4. 增强能力：
        - 近期防复读队列（自动跳过最近 18 次用过的图）
-       - SQLite Magpie 图床直链映射缓存（二次命中 0ms 秒出，统计使用次数与热门榜）
+       - SQLite Magpie 图床直链映射缓存（命中时复用已上传链接，统计使用次数与热门榜）
        - 批量坏链检测 & 群图一键收编进通用池
     """
 
-    def __init__(self, context: Any, config: dict[str, Any], data_dir: Path | None = None):
+    def __init__(
+        self, context: Any, config: dict[str, Any], data_dir: Path | None = None
+    ):
         self.context = context
         self.config = config
         self._recent_ids: deque[str] = deque(maxlen=18)
@@ -44,7 +47,7 @@ class MemeService:
             if StarTools is not None:
                 try:
                     data_dir = Path(StarTools.get_data_dir(PLUGIN_NAME))
-                except Exception:
+                except (AttributeError, RuntimeError, OSError, ValueError):
                     data_dir = Path("data/plugin_data") / PLUGIN_NAME
             else:
                 data_dir = Path("data/plugin_data") / PLUGIN_NAME
@@ -53,10 +56,12 @@ class MemeService:
         self.db_path = self.data_dir / "meme_cache.db"
         self._init_db()
 
-    def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(str(self.db_path))
-        conn.row_factory = sqlite3.Row
-        return conn
+    @contextmanager
+    def _connect(self) -> Iterator[sqlite3.Connection]:
+        # sqlite3's own context manager commits or rolls back but leaves the file open.
+        with closing(sqlite3.connect(self.db_path, timeout=3)) as conn, conn:
+            conn.row_factory = sqlite3.Row
+            yield conn
 
     def _init_db(self) -> None:
         with self._connect() as conn:
@@ -83,8 +88,10 @@ class MemeService:
             if not meta:
                 return None
             return getattr(meta, "star_cls", None) or getattr(meta, "star", None)
-        except Exception as e:
-            logger.debug(f"[alice_blog] 获取插件 {plugin_name} 失败: {e}")
+        except (LookupError, AttributeError, RuntimeError, TypeError, ValueError) as e:
+            logger.debug(
+                f"[alice_blog] 获取插件 {plugin_name} 失败: {type(e).__name__}"
+            )
             return None
 
     def get_builtin_pool(self) -> list[dict[str, Any]]:
@@ -94,11 +101,13 @@ class MemeService:
         try:
             parsed = json.loads(str(raw or "[]"))
             return parsed if isinstance(parsed, list) else []
-        except Exception:
+        except (ValueError, TypeError):
             return []
 
     def save_builtin_pool(self, items: list[dict[str, Any]]) -> None:
-        self.config["builtin_meme_pool"] = json.dumps(items, ensure_ascii=False, indent=2)
+        self.config["builtin_meme_pool"] = json.dumps(
+            items, ensure_ascii=False, indent=2
+        )
         if hasattr(self.config, "save_config"):
             self.config.save_config()
 
@@ -149,7 +158,7 @@ class MemeService:
         emotion: str = "",
     ) -> None:
         now_ts = time.time()
-        now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        now_str = datetime.now(timezone.utc).astimezone().strftime("%Y-%m-%d %H:%M:%S")
         with self._connect() as conn:
             conn.execute(
                 """
@@ -165,7 +174,16 @@ class MemeService:
                     last_used_ts=excluded.last_used_ts,
                     last_used_at=excluded.last_used_at
                 """,
-                (str(emoji_id), url, caption, work, character, emotion, now_ts, now_str),
+                (
+                    str(emoji_id),
+                    url,
+                    caption,
+                    work,
+                    character,
+                    emotion,
+                    now_ts,
+                    now_str,
+                ),
             )
 
     def delete_cloud_cache(self, emoji_id: str = "") -> int:
@@ -183,7 +201,9 @@ class MemeService:
         ferry = self._get_plugin_instance("astrbot_plugin_imgbed_ferry")
         pool = self.get_builtin_pool()
         with self._connect() as conn:
-            cache_cnt = conn.execute("SELECT COUNT(*) FROM meme_usage_cache").fetchone()[0]
+            cache_cnt = conn.execute(
+                "SELECT COUNT(*) FROM meme_usage_cache"
+            ).fetchone()[0]
         return {
             "mode": self.config.get("meme_mode", "auto"),
             "magpie_available": bool(
@@ -203,24 +223,50 @@ class MemeService:
         timeout = aiohttp.ClientTimeout(total=8)
         sem = asyncio.Semaphore(6)
 
-        async def _probe(idx: int, item: dict[str, Any], session: aiohttp.ClientSession):
+        async def _probe(
+            idx: int, item: dict[str, Any], session: aiohttp.ClientSession
+        ):
             url = str(item.get("url") or "").strip()
             if not url:
-                return {"index": idx, "url": url, "ok": False, "status": 0, "error": "空链接"}
+                return {
+                    "index": idx,
+                    "url": url,
+                    "ok": False,
+                    "status": 0,
+                    "error": "空链接",
+                }
             async with sem:
                 try:
                     async with session.head(url, allow_redirects=True) as r:
                         if r.status < 400:
-                            return {"index": idx, "url": url, "ok": True, "status": r.status}
+                            return {
+                                "index": idx,
+                                "url": url,
+                                "ok": True,
+                                "status": r.status,
+                            }
                     async with session.get(url, allow_redirects=True) as r2:
-                        return {"index": idx, "url": url, "ok": r2.status < 400, "status": r2.status}
-                except Exception as e:
-                    return {"index": idx, "url": url, "ok": False, "status": 0, "error": str(e)[:80]}
+                        return {
+                            "index": idx,
+                            "url": url,
+                            "ok": r2.status < 400,
+                            "status": r2.status,
+                        }
+                except (aiohttp.ClientError, OSError, ValueError) as e:
+                    return {
+                        "index": idx,
+                        "url": url,
+                        "ok": False,
+                        "status": 0,
+                        "error": type(e).__name__,
+                    }
 
         async with aiohttp.ClientSession(
             timeout=timeout, headers={"User-Agent": "AliceBlog-MemeCheck/1.0"}
         ) as session:
-            results = await asyncio.gather(*[_probe(i, it, session) for i, it in enumerate(pool)])
+            results = await asyncio.gather(
+                *[_probe(i, it, session) for i, it in enumerate(pool)]
+            )
         return list(results)
 
     async def search_magpie_preview(self, query: str, limit: int = 6) -> dict[str, Any]:
@@ -229,11 +275,22 @@ class MemeService:
         if not magpie or not hasattr(magpie, "search_meme_candidates"):
             return {"ok": False, "error": "未检测到 astrbot_plugin_meme_magpie 插件"}
         try:
-            candidates = await magpie.search_meme_candidates(None, query, limit=limit)
+            try:
+                candidates = await asyncio.wait_for(
+                    magpie.search_meme_candidates(None, query, limit=limit), timeout=12
+                )
+            except Exception as exc:  # noqa: BLE001 - external search may require a chat event
+                logger.debug(f"[alice_blog] 表情预览失败：{type(exc).__name__}")
+                return {
+                    "ok": False,
+                    "error": "外部表情检索暂时不可用，请检查联动插件。",
+                }
             items = []
             for c in candidates or []:
                 eid = str(c.get("emoji_id") or "")
-                cached = self.get_cached_url(eid) if eid else None
+                cached = (
+                    await asyncio.to_thread(self.get_cached_url, eid) if eid else None
+                )
                 items.append(
                     {
                         "emoji_id": eid,
@@ -245,8 +302,19 @@ class MemeService:
                     }
                 )
             return {"ok": True, "items": items}
-        except Exception as e:
-            return {"ok": False, "error": f"Magpie 联调检索失败（可能需要真实聊天事件上下文）：{e}"}
+        except (
+            LookupError,
+            AttributeError,
+            TypeError,
+            ValueError,
+            OSError,
+            RuntimeError,
+            sqlite3.Error,
+        ) as e:
+            return {
+                "ok": False,
+                "error": f"Magpie 联调检索失败（可能需要真实聊天事件上下文）：{type(e).__name__}",
+            }
 
     async def pick_meme(
         self,
@@ -270,11 +338,13 @@ class MemeService:
                 return res
             if mode == "magpie_ferry":
                 return res
-            logger.info(f"[alice_blog] magpie_ferry 未命中/不可用({res.get('error')})，自动回退通用表情池")
+            logger.info(
+                f"[alice_blog] magpie_ferry 未命中/不可用({res.get('error')})，自动回退通用表情池"
+            )
 
         return self._pick_via_builtin_pool(query, caption=caption, emotion=emotion)
 
-    _EMOTION_TO_MAGPIE: dict[str, list[str]] = {
+    _EMOTION_TO_MAGPIE: ClassVar[dict[str, list[str]]] = {
         "开心": ["happy", "excitement"],
         "兴奋": ["excitement", "happy"],
         "高兴": ["happy", "excitement"],
@@ -314,7 +384,9 @@ class MemeService:
         "好吃": ["happy", "love", "excitement"],
     }
 
-    def _map_emotion_to_magpie_categories(self, query: str, emotion: str = "") -> list[str]:
+    def _map_emotion_to_magpie_categories(
+        self, query: str, emotion: str = ""
+    ) -> list[str]:
         text = f"{emotion} {query}".strip()
         cats: list[str] = []
         for zh, en_list in self._EMOTION_TO_MAGPIE.items():
@@ -352,7 +424,10 @@ class MemeService:
         # 2. 拆词逐个检索（优先较长词和核心情绪词）
         tokens = [
             t.strip()
-            for t in f"{emotion} {clean_query}".replace("，", " ").replace(",", " ").replace("/", " ").split()
+            for t in f"{emotion} {clean_query}".replace("，", " ")
+            .replace(",", " ")
+            .replace("/", " ")
+            .split()
             if t.strip()
         ]
         seen_q: set[str] = {clean_query}
@@ -368,7 +443,15 @@ class MemeService:
                 plan.append((cat, None))
 
         # 4. 终极兜底：随机抽一个常见通用分类词，保证 Magpie 库能被充分利用
-        fallback_cats = ["happy", "sigh", "troll", "confused", "surprised", "think", "love"]
+        fallback_cats = [
+            "happy",
+            "sigh",
+            "troll",
+            "confused",
+            "surprised",
+            "think",
+            "love",
+        ]
         random.shuffle(fallback_cats)
         for cat in fallback_cats[:2]:
             if cat not in seen_q:
@@ -386,8 +469,8 @@ class MemeService:
                             f"[alice_blog] meme_magpie 多级回退命中: 原词「{clean_query}」→ 命中词「{q_try}」({len(res)}条)"
                         )
                     return list(res)
-            except Exception as e:
-                logger.debug(f"[alice_blog] meme_magpie 尝试「{q_try}」异常: {e}")
+            except Exception as e:  # noqa: BLE001 - external search provider may reject a query
+                logger.debug(f"[alice_blog] meme_magpie 检索异常: {type(e).__name__}")
         return []
 
     async def _pick_via_magpie_ferry(
@@ -402,9 +485,15 @@ class MemeService:
         magpie = self._get_plugin_instance("astrbot_plugin_meme_magpie")
         ferry = self._get_plugin_instance("astrbot_plugin_imgbed_ferry")
         if not magpie or not hasattr(magpie, "search_meme_candidates"):
-            return {"ok": False, "error": "未检测到 astrbot_plugin_meme_magpie 插件或其公开接口"}
+            return {
+                "ok": False,
+                "error": "未检测到 astrbot_plugin_meme_magpie 插件或其公开接口",
+            }
         if not ferry or not hasattr(ferry, "upload_asset"):
-            return {"ok": False, "error": "未检测到 astrbot_plugin_imgbed_ferry 插件或其公开接口"}
+            return {
+                "ok": False,
+                "error": "未检测到 astrbot_plugin_imgbed_ferry 插件或其公开接口",
+            }
 
         candidates = await self._search_magpie_with_fallback(
             magpie,
@@ -419,7 +508,11 @@ class MemeService:
             return {"ok": False, "error": f"meme_magpie 未找到匹配「{query}」的表情包"}
 
         # 智能防复读：优先从 Top 候选中避开最近刚用过的 emoji_id
-        fresh = [c for c in candidates if str(c.get("emoji_id") or "") not in self._recent_ids]
+        fresh = [
+            c
+            for c in candidates
+            if str(c.get("emoji_id") or "") not in self._recent_ids
+        ]
         pool_pick = fresh[:3] if fresh else candidates[:3]
         picked = random.choice(pool_pick)
         emoji_id = str(picked.get("emoji_id") or "")
@@ -431,12 +524,13 @@ class MemeService:
             or str(picked.get("scene") or picked.get("emotion") or query).strip()
         )
 
-        # 命中本地图床映射缓存 -> 0ms 秒出直链，不重复上传图床
-        cached = self.get_cached_url(emoji_id)
+        # 命中缓存时复用已有直链，避免重复上传
+        cached = await asyncio.to_thread(self.get_cached_url, emoji_id)
         if cached and cached.get("url"):
             url = str(cached["url"]).strip()
             self._recent_ids.append(emoji_id)
-            self.upsert_cloud_cache(
+            await asyncio.to_thread(
+                self.upsert_cloud_cache,
                 emoji_id=emoji_id,
                 url=url,
                 caption=final_caption,
@@ -463,7 +557,10 @@ class MemeService:
         try:
             asset = await magpie.export_meme_asset(emoji_id, event)
             if not asset:
-                return {"ok": False, "error": f"导出表情包资源失败 (emoji_id={emoji_id})"}
+                return {
+                    "ok": False,
+                    "error": f"导出表情包资源失败 (emoji_id={emoji_id})",
+                }
 
             folder = str(self.config.get("imgbed_folder") or "alice-blog/memes").strip()
             compress = bool(self.config.get("imgbed_compress", True))
@@ -475,19 +572,18 @@ class MemeService:
                 output_format="url",
             )
             if not isinstance(upload_res, dict) or not upload_res.get("success"):
-                err = (
-                    upload_res.get("error")
-                    if isinstance(upload_res, dict)
-                    else "未知图床上传错误"
-                )
-                return {"ok": False, "error": f"imgbed_ferry 上传失败: {err}"}
+                return {
+                    "ok": False,
+                    "error": "图床未确认上传，请检查 imgbed_ferry 的配置。",
+                }
 
             url = str(upload_res.get("url") or "").strip()
             if not url:
                 return {"ok": False, "error": "图床返回了空 URL"}
 
             self._recent_ids.append(emoji_id)
-            self.upsert_cloud_cache(
+            await asyncio.to_thread(
+                self.upsert_cloud_cache,
                 emoji_id=emoji_id,
                 url=url,
                 caption=final_caption,
@@ -510,21 +606,26 @@ class MemeService:
                     "emotion": picked.get("emotion", ""),
                 },
             }
-        except Exception as e:
-            return {"ok": False, "error": f"表情包导出/上传异常: {e}"}
+        except Exception as e:  # noqa: BLE001 - fall back on third-party export or upload errors
+            return {"ok": False, "error": f"表情包导出/上传异常: {type(e).__name__}"}
         finally:
             if asset is not None and hasattr(asset, "release"):
                 try:
                     asset.release()
-                except Exception:
-                    pass
+                except Exception as exc:  # noqa: BLE001 - external cleanup must not mask the upload result
+                    logger.debug(
+                        f"[alice_blog] 表情临时文件释放失败：{type(exc).__name__}"
+                    )
 
     def _pick_via_builtin_pool(
         self, query: str, *, caption: str = "", emotion: str = ""
     ) -> dict[str, Any]:
         pool = self.get_builtin_pool()
         if not pool:
-            return {"ok": False, "error": "通用表情包池为空，请在插件 WebUI 中添加表情 URL"}
+            return {
+                "ok": False,
+                "error": "通用表情包池为空，请在插件 WebUI 中添加表情 URL",
+            }
 
         tokens = [
             t.lower()
@@ -536,12 +637,14 @@ class MemeService:
             url = str(item.get("url") or "").strip()
             if not url:
                 continue
-            haystack = " ".join([
-                str(item.get("name", "")),
-                str(item.get("emotion", "")),
-                str(item.get("caption", "")),
-                " ".join(str(x) for x in (item.get("tags") or [])),
-            ]).lower()
+            haystack = " ".join(
+                [
+                    str(item.get("name", "")),
+                    str(item.get("emotion", "")),
+                    str(item.get("caption", "")),
+                    " ".join(str(x) for x in (item.get("tags") or [])),
+                ]
+            ).lower()
             score = 0
             for tok in tokens:
                 if tok in haystack:
@@ -565,7 +668,10 @@ class MemeService:
 
         url = str(picked["url"]).strip()
         self._recent_ids.append(url)
-        final_caption = caption.strip() or str(picked.get("caption") or picked.get("name") or query).strip()
+        final_caption = (
+            caption.strip()
+            or str(picked.get("caption") or picked.get("name") or query).strip()
+        )
         md_url = f"{url}#meme" if "#" not in url else url
         markdown = f"![表情:{final_caption}]({md_url})"
         return {
@@ -574,5 +680,8 @@ class MemeService:
             "url": url,
             "caption": final_caption,
             "markdown": markdown,
-            "meta": {"name": picked.get("name", ""), "emotion": picked.get("emotion", "")},
+            "meta": {
+                "name": picked.get("name", ""),
+                "emotion": picked.get("emotion", ""),
+            },
         }

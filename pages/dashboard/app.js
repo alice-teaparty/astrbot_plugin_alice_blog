@@ -14,7 +14,46 @@
 
   let activeTab = "overview";
   let blogUrl = "https://blog.aliceteaparty.top";
-  const CATEGORIES = ["日常日记", "晚间茶会", "ACG杂谈", "游戏随笔", "奇思妙想", "技术折腾"];
+  let categories = [], defaultCategory = '日常日记';
+  let settings = {}, tabGeneration=0, dirty=false, saving=false;
+  let editToken=0;
+  const changedForms = new Set();
+  function formKey(el) {
+    if(el.closest(".carousel-editor")) return "";
+    if(activeTab==='growth')return el.id.startsWith('g-p')?'page':el.id.startsWith('g-w')?'widget':'friend';
+    if(activeTab==='settings'||activeTab==='overview')return activeTab;
+    if(activeTab==='memes') {
+      if (el.id==='m-pool-json') return 'meme-json';
+      if (el.id.startsWith('mn-')) return 'meme-add';
+      if (el.id==='m-mode'||el.id==='m-folder') return 'meme-settings';
+    }
+    return '';
+  }
+  contentEl.addEventListener('input',event=>{
+    const key=formKey(event.target);
+    if(key){changedForms.add(key);dirty=true;}
+  });
+  function saved(key) {changedForms.delete(key);dirty=changedForms.size>0;}
+  function setCategories(d) {
+    defaultCategory = d.default_category || defaultCategory;
+    settings = d.push_config || settings;
+    categories = Array.from(new Set([defaultCategory, ...(d.categories || []), ...(d.stats?.categories || []).map(c => c.name)].filter(Boolean)));
+  }
+  function summarize(r) {
+    if (!r) return '';
+    if (r.skipped) return r.skipped;
+    return `平台已接收 ${r.sent?.length || 0} 个，失败 ${r.failed?.length || 0} 个，防重跳过 ${r.unchanged?.length || 0} 个。`;
+  }
+  function report(e) { if(e?.name==='AbortError')return; toast(e?.message || '操作失败，请检查连接后重试。', true); }
+  async function mayLeave() {
+    if (saving) { toast('正在保存，请稍候。'); return false; }
+    if (!dirty) return true;
+    const discard = await openConfirm('修改尚未保存','离开将丢失本次修改。确定放弃修改吗？');
+    if (discard) {dirty=false;changedForms.clear();}
+    return discard;
+  }
+  window.addEventListener('beforeunload', event => { if (dirty) {event.preventDefault(); event.returnValue='';} });
+  window.addEventListener('unhandledrejection', event => { if(event.reason?.name==='AbortError'){event.preventDefault();return;} report(event.reason); });
 
   // --- 沙盒 iframe 安全封装（AstrBot 插件页在无 allow-same-origin 的 sandbox iframe 中运行，直调 localStorage 会抛 SecurityError） ---
   function safeGetStorage(key) {
@@ -37,47 +76,17 @@
       ta.style.opacity = "0";
       document.body.appendChild(ta);
       ta.select();
-      document.execCommand("copy");
-      ta.remove();
-      return true;
+      try { return document.execCommand("copy"); }
+      finally { ta.remove(); }
     } catch {
       return false;
     }
   }
 
-  // --- 主题跟随宿主（支持 AstrBot data-theme="dark"） / 手动切换 ---
+  // AstrBot injects the bridge after the page scripts.
   function getBridge() {
     return window.AstrBotPluginView || window.AstrBotPluginPage || null;
   }
-  function applyTheme(dark, persist = true) {
-    document.documentElement.classList.toggle("dark", Boolean(dark));
-    document.documentElement.classList.toggle("light", !dark);
-    if (persist) safeSetStorage("ab_webui_dark", dark ? "1" : "0");
-  }
-  const savedTheme = safeGetStorage("ab_webui_dark");
-  if (savedTheme === "1") {
-    applyTheme(true, false);
-  } else if (savedTheme === "0") {
-    applyTheme(false, false);
-  } else {
-    const hostDark =
-      document.documentElement.getAttribute("data-theme") === "dark" ||
-      getBridge()?.getContext?.()?.isDark === true ||
-      matchMedia("(prefers-color-scheme: dark)").matches;
-    applyTheme(hostDark, false);
-  }
-  document.getElementById("ab-btn-theme").onclick = () => {
-    applyTheme(!document.documentElement.classList.contains("dark"), true);
-  };
-  // 监听 AstrBot 宿主后续动态推送的主题变化
-  try {
-    getBridge()?.onContextChange?.((ctx) => {
-      if (typeof ctx?.isDark === "boolean" && safeGetStorage("ab_webui_dark") === null) {
-        applyTheme(ctx.isDark, false);
-      }
-    });
-  } catch {}
-
   async function waitForBridge(timeoutMs = 1200) {
     const start = Date.now();
     while (Date.now() - start < timeoutMs) {
@@ -95,19 +104,41 @@
   }
   function toast(msg, isErr = false) {
     toastEl.textContent = msg;
-    toastEl.style.background = isErr ? "#ef4444" : "#10b981";
+    toastEl.style.background = isErr ? "#7c2836" : "#32493b";
     toastEl.style.display = "block";
     clearTimeout(toastEl._t);
-    toastEl._t = setTimeout(() => (toastEl.style.display = "none"), 2600);
+    toastEl._t = setTimeout(() => (toastEl.style.display = "none"), isErr ? 7000 : 4300);
   }
 
   // --- 精致模态框系统（替代 prompt / confirm） ---
-  function closeModal() {
-    modalEl.classList.add("hidden");
+  let modalReply=null, oldFocus=null;
+  function showModal(resolve=null) {
+    oldFocus=document.activeElement;
+    modalReply=resolve;
+    document.querySelector('.ab-shell').inert=true;
+    modalEl.classList.remove('hidden');
+    (document.getElementById('m-input')||document.getElementById('m-cancel')||modalClose).focus();
+  }
+  function closeModal(value=null) {
+    if(modalEl.classList.contains('hidden')) return;
+    modalEl.classList.add('hidden');
+    document.querySelector('.ab-shell').inert=false;
+    oldFocus?.focus();
+    const done=modalReply;modalReply=null;
+    done?.(value instanceof Event ? null : value);
   }
   modalClose.onclick = closeModal;
   modalEl.onclick = (e) => { if (e.target === modalEl) closeModal(); };
-  document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeModal(); });
+  document.addEventListener('keydown', (e) => {
+    if(modalEl.classList.contains('hidden'))return;
+    if(e.key==='Escape'){e.stopImmediatePropagation();closeModal();}
+    if(e.key==='Tab'){
+      const list=modalEl.querySelectorAll('button:not(:disabled),textarea,input,a[href]');
+      const last=list[list.length-1];
+      if(e.shiftKey && document.activeElement===list[0]){e.preventDefault();last.focus();}
+      else if(!e.shiftKey && document.activeElement===last){e.preventDefault();list[0].focus();}
+    }
+  },true);
 
   function openConfirm(title, message) {
     return new Promise((resolve) => {
@@ -116,9 +147,9 @@
       modalFoot.innerHTML = `
         <button class="ab-btn" id="m-cancel">取消</button>
         <button class="ab-btn ab-btn-danger" id="m-ok">确认执行</button>`;
-      modalEl.classList.remove("hidden");
-      document.getElementById("m-cancel").onclick = () => { closeModal(); resolve(false); };
-      document.getElementById("m-ok").onclick = () => { closeModal(); resolve(true); };
+      showModal(resolve);
+      document.getElementById("m-cancel").onclick = () => { closeModal(false); };
+      document.getElementById("m-ok").onclick = () => { closeModal(true); };
     });
   }
 
@@ -131,11 +162,11 @@
       modalFoot.innerHTML = `
         <button class="ab-btn" id="m-cancel">取消</button>
         <button class="ab-btn ab-btn-primary" id="m-ok">${esc(okText)}</button>`;
-      modalEl.classList.remove("hidden");
+      showModal(resolve);
       const inp = document.getElementById("m-input");
       setTimeout(() => inp.focus(), 40);
-      document.getElementById("m-cancel").onclick = () => { closeModal(); resolve(null); };
-      document.getElementById("m-ok").onclick = () => { const v = inp.value; closeModal(); resolve(v); };
+      document.getElementById("m-cancel").onclick = () => { closeModal(null); };
+      document.getElementById("m-ok").onclick = () => { const v = inp.value; closeModal(v); };
     });
   }
 
@@ -143,12 +174,13 @@
     modalTitle.textContent = title;
     modalBody.innerHTML = `<div style="text-align:center"><img src="${esc(src)}" style="max-width:100%;max-height:65vh;border-radius:10px" /></div>`;
     modalFoot.innerHTML = `<button class="ab-btn ab-btn-primary" id="m-ok">关闭</button>`;
-    modalEl.classList.remove("hidden");
+    showModal();
     document.getElementById("m-ok").onclick = closeModal;
   }
 
   // --- API 封装 ---
   async function apiGet(ep, params = {}) {
+    const generation = tabGeneration;
     const bridge = await waitForBridge();
     let res;
     if (bridge && typeof bridge.apiGet === "function") {
@@ -160,11 +192,23 @@
       const r = await fetch(url, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
       res = await r.json();
     }
+    if(generation!==tabGeneration) throw new DOMException("已切换栏目", "AbortError");
     if (res && res.status === "error") throw new Error(res.message || "请求失败");
     return res?.data ?? res;
   }
 
   async function apiPost(ep, body = {}) {
+    const form = {'settings/save':'settings','recap/config':'overview','pages/save':'page','widgets/save':'widget','friends/add':'friend','memes/config':'meme-settings'}[ep];
+    const version=tabGeneration;
+    if(form){if(saving)throw new Error('正在保存，请稍候。');saving=true;contentEl.inert=true;}
+    try {
+      const result=await postRequest(ep,body);
+      if(version!==tabGeneration)throw new DOMException('已切换栏目','AbortError');
+      if(form)saved(form);
+      return result;
+    } finally { if(form){saving=false;contentEl.inert=false;} }
+  }
+  async function postRequest(ep, body) {
     const bridge = await waitForBridge();
     let res;
     if (bridge && typeof bridge.apiPost === "function") {
@@ -215,17 +259,21 @@
   }
 
   // --- Tab 导航 ---
-  document.getElementById("ab-tabs").addEventListener("click", (e) => {
+  document.getElementById("ab-tabs").addEventListener("click", async (e) => {
     const btn = e.target.closest(".ab-tab");
-    if (!btn) return;
+    if (!btn || btn.dataset.tab === activeTab || !await mayLeave()) return;
     document.querySelectorAll(".ab-tab").forEach((b) => b.classList.remove("active"));
     btn.classList.add("active");
     activeTab = btn.dataset.tab;
     renderTab();
   });
-  document.getElementById("ab-btn-refresh").onclick = () => renderTab();
+  document.getElementById("ab-btn-refresh").onclick = async () => { if (await mayLeave()) renderTab(); };
 
   async function renderTab() {
+    if(activeTab!=='memes'||!dirty)pendingMeme={};
+    const version=++tabGeneration;
+    document.body.dataset.tab=activeTab;
+    document.querySelectorAll('.ab-tab').forEach(btn=>btn.setAttribute('aria-pressed',String(btn.dataset.tab===activeTab)));
     contentEl.innerHTML = '<div class="ab-card" style="color:var(--muted)">正在加载…</div>';
     try {
       if (activeTab === "overview") await renderOverview();
@@ -237,29 +285,38 @@
       else if (activeTab === "settings") await renderSettings();
       else if (activeTab === "cron") await renderCron();
     } catch (e) {
-      contentEl.innerHTML = `<div class="ab-card" style="color:var(--danger)">加载失败：${esc(e.message)}</div>`;
+      if(version!==tabGeneration || e.name==="AbortError") return;
+      contentEl.innerHTML = `<div role="alert" class="ab-card" style="color:var(--danger)">加载失败：${esc(e.message)}</div>`;
     }
   }
 
   // ==================== 1. 概览与健康 ====================
   async function renderOverview() {
     const d = await apiGet("overview");
+    setCategories(d);
     if (d.blog_url) {
       blogUrl = d.blog_url;
       visitLink.href = blogUrl;
     }
     if (!d.connected) {
-      updateConnBadge(false, "博客远端暂不可用：" + (d.error || "请检查配置或稍后重试"));
+      const state = new Map([
+        ['D1_READ_QUOTA', '博客读取额度已用完'],
+        ['D1_WRITE_QUOTA', '博客写入额度已用完'],
+        ['READ_ONLY', '博客暂时只读']
+      ]).get(d.availability) || '暂时无法连接博客';
+      updateConnBadge(false, state);
+      updateUnreadBadge(0);
       const m = d.meme || {};
       const rc = d.recap || {};
       const pc = d.push_config || {};
       contentEl.innerHTML = `
         <div class="ab-card" style="border-color:var(--warn)">
-          <h3>⚠️ 博客远端暂未连通（本地群聊记忆与表情包管理仍可正常使用）</h3>
+          <h3 role="status" id="ab-availability">${esc(state)}</h3>
+          <p>仍可使用本地群聊记忆和表情管理。恢复后点击「刷新数据」检查连接。</p>
           <p style="color:var(--muted);margin:0">${esc(d.error || "请检查插件配置中的 blog_url 与 api_key，或确认 Cloudflare D1 额度状态。")}</p>
         </div>
         <div class="ab-card">
-          <h3>🎭 表情包引擎状态（本地）</h3>
+          <h3>表情包引擎状态（本地）</h3>
           <div class="ab-row">
             <span class="ab-badge">模式：${esc(m.mode)}</span>
             <span class="ab-badge ${m.magpie_available ? "ok" : "warn"}">meme_magpie：${m.magpie_available ? "在线" : "未检测"}</span>
@@ -268,7 +325,7 @@
           </div>
         </div>
         <div class="ab-card">
-          <h3>📣 群聊图文采集 & 发文自动推群配置（本地）</h3>
+          <h3>群聊图文采集 & 发文自动推群配置（本地）</h3>
           <div class="ab-row" style="margin-bottom:10px">
             <span class="ab-badge ok">近 24h：${rc.messages_24h ?? 0} 条消息 · ${rc.images_24h ?? 0} 张群图</span>
             <span class="ab-badge">已捕获活跃群：${esc((rc.known_groups || []).join(", ") || "等待群聊消息触发")}</span>
@@ -276,11 +333,11 @@
           <div class="ab-row">
             <div class="ab-col">
               <label class="ab-label">采集群聊白名单（逗号分隔，留空=全部群）</label>
-              <input id="rc-groups" class="ab-input" value="${esc(pc.recap_groups || "")}" placeholder="如 1091576468,932436510" />
+              <input id="rc-groups" class="ab-input" value="${esc(pc.recap_groups || "")}" placeholder="如 123456,234567" />
             </div>
             <div class="ab-col">
               <label class="ab-label">新文章自动推送目标群聊（逗号分隔）</label>
-              <input id="rc-notify" class="ab-input" value="${esc(pc.notify_groups || "")}" placeholder="如 1091576468,932436510" />
+              <input id="rc-notify" class="ab-input" value="${esc(pc.notify_groups || "")}" placeholder="如 123456,234567" />
             </div>
           </div>
           <div class="ab-row" style="margin-top:12px">
@@ -298,7 +355,7 @@
           recap_groups: document.getElementById("rc-groups").value.trim(),
           notify_groups: document.getElementById("rc-notify").value.trim(),
         });
-        toast("群聊图文采集与推群配置已保存！");
+        categories=[];toast("群聊图文采集与推群配置已保存！");
       };
       return;
     }
@@ -322,9 +379,12 @@
         <div class="ab-stat"><b>${s.runDays ?? 1} 天</b><span>茶会运行天数</span></div>
       </div>
 
+      ${d.delivery_failures?.length ? `<section class="ab-card"><h3>等待补发</h3>
+        ${d.delivery_failures.map(x=>`<div class="ab-retry"><span>${esc(decodeURIComponent(x.url.split('/').pop()))} · ${Number(x.groups_failed)} 个群未完成</span><button class="ab-btn" data-retry="${esc(decodeURIComponent(x.url.split('/').pop()))}">只补发失败目标</button></div>`).join('')}
+      </section>` : ''}
       <div class="ab-row" style="align-items:stretch">
         <div class="ab-card ab-col">
-          <h3>📊 分类文章分布</h3>
+          <h3>分类文章分布</h3>
           <div class="ab-bars">
             ${cats.map((c) => `
               <div class="ab-bar-row">
@@ -336,7 +396,8 @@
         </div>
 
         <div class="ab-card ab-col">
-          <h3>🎭 表情包引擎 & 运维快捷</h3>
+          <h3>配图与站点维护</h3>
+          <p style="font-size:14px;color:var(--muted)">识图中 ${d.vision?.active||0}　等待 ${d.vision?.waiting||0} / ${d.vision?.capacity||32}　队满跳过 ${d.vision?.dropped||0}</p>
           <div class="ab-row" style="margin-bottom:14px">
             <span class="ab-badge">模式：${esc(m.mode)}</span>
             <span class="ab-badge ${m.magpie_available ? "ok" : "warn"}">meme_magpie：${m.magpie_available ? "在线" : "未检测"}</span>
@@ -344,15 +405,16 @@
             <span class="ab-badge">通用表情池：${m.builtin_pool_count ?? 0} 张</span>
           </div>
           <div class="ab-row">
-            <button class="ab-btn ab-btn-primary" id="btn-sync-bgm">🔄 同步 Bangumi 追番</button>
-            <a class="ab-btn" href="${esc(blogUrl)}/random" target="_blank">🎲 随缘逛一篇 ↗</a>
-            <a class="ab-btn" href="${esc(blogUrl)}/admin" target="_blank">博客独立后台 ↗</a>
+            <button type="button" class="ab-btn ab-btn-primary" id="open-carousel">管理轮播图</button>
+            <button class="ab-btn" id="btn-sync-bgm">同步 Bangumi 追番</button>
+            <a class="ab-btn" href="${esc(blogUrl)}/random" target="_blank" rel="noopener">随缘逛一篇 ↗</a>
+            <a class="ab-btn" href="${esc(blogUrl)}/admin" target="_blank" rel="noopener">博客独立后台 ↗</a>
           </div>
         </div>
       </div>
 
       <div class="ab-card">
-        <h3>📣 群聊图文采集 & 发文自动推群配置</h3>
+        <h3>群聊图文采集 & 发文自动推群配置</h3>
         <div class="ab-row" style="margin-bottom:10px">
           <span class="ab-badge ok">近 24h：${rc.messages_24h ?? 0} 条消息 · ${rc.images_24h ?? 0} 张群图</span>
           <span class="ab-badge">已捕获活跃群：${esc((rc.known_groups || []).join(", ") || "等待群聊消息触发")}</span>
@@ -360,17 +422,17 @@
         <div class="ab-row">
           <div class="ab-col">
             <label class="ab-label">采集群聊白名单（群号逗号分隔，留空=全部群）</label>
-            <input id="rc-groups" class="ab-input" value="${esc(pc.recap_groups || "")}" placeholder="如 1091576468,932436510" />
+            <input id="rc-groups" class="ab-input" value="${esc(pc.recap_groups || "")}" placeholder="如 123456,234567" />
           </div>
           <div class="ab-col">
             <label class="ab-label">全量必推群聊名单（全部新文章必推）</label>
-            <input id="rc-notify" class="ab-input" value="${esc(pc.notify_groups || "")}" placeholder="如 1091576468,932436510" />
+            <input id="rc-notify" class="ab-input" value="${esc(pc.notify_groups || "")}" placeholder="如 123456,234567" />
           </div>
         </div>
         <div class="ab-row" style="margin-top:10px">
           <div class="ab-col">
             <label class="ab-label">可选当前群推送名单（仅推当前写文章的群）</label>
-            <input id="rc-opt-notify" class="ab-input" value="${esc(pc.optional_notify_groups || "")}" placeholder="留空则按提示词 target_group 控制" />
+            <input id="rc-opt-notify" class="ab-input" value="${esc(pc.optional_notify_groups || "")}" placeholder="留空则不额外推送" />
           </div>
           <div class="ab-col" style="max-width:220px">
             <label class="ab-label">群聊回顾默认读取条数</label>
@@ -395,22 +457,40 @@
         optional_notify_groups: document.getElementById("rc-opt-notify").value.trim(),
         recap_default_messages: Number(document.getElementById("rc-msg-limit").value || 300),
       });
-      toast("群聊图文采集与推群配置已保存！");
+      categories=[];toast("群聊图文采集与推群配置已保存！");
+    };
+    document.getElementById('open-carousel').onclick = () => {
+      const tab=document.querySelector('.ab-tab[data-tab=settings]');
+      tab.click();
+      tab.focus({preventScroll:true});
+      tab.closest('nav').scrollIntoView({block:'start'});
     };
     document.getElementById("btn-sync-bgm").onclick = async () => {
       const r = await apiPost("anime/sync");
       toast(`已同步 ${r.synced ?? 0} 部番剧`);
     };
+    contentEl.querySelectorAll('[data-retry]').forEach(btn=>btn.onclick=async()=>{
+      if(!await openConfirm('补发通知','仅向上次失败的目标补发这篇文章。如曾超时，请先核对群聊记录。'))return;
+      btn.disabled=true;
+      try {
+        const result=await apiPost('posts/broadcast',{slug:btn.dataset.retry,retry_failed:true});
+        toast(summarize(result),Boolean(result.failed?.length));
+        if(activeTab==='overview' && !dirty)await renderTab();
+      } catch(e){report(e);} finally {btn.disabled=false;}
+    });
   }
 
   // ==================== 2. 文章管理（含分栏实时预览编辑器） ====================
   let postPage = 1;
   let postQuery = "";
-  let postCat = "";
+  let postCat = "", postStatus = "";
 
   async function renderPosts() {
-    const d = await apiGet("posts", { page: postPage, limit: 15, q: postQuery, category: postCat });
+    const d = await apiGet("posts", { page: postPage, limit: 15, q: postQuery, category: postCat, status:postStatus });
+    if(postPage>1 && postPage>d.totalPages){postPage=d.totalPages;return renderPosts();}
+    if(!categories.length) setCategories(await apiGet('overview'));
     const posts = d.posts || [];
+    categories=[...new Set([...categories, ...posts.map(x=>x.category).filter(Boolean)])];
     contentEl.innerHTML = `
       <div class="ab-card">
         <div class="ab-row" style="justify-content:space-between;margin-bottom:12px">
@@ -418,7 +498,10 @@
             <input id="p-search" class="ab-input" style="max-width:240px" placeholder="搜索标题/关键词（回车）…" value="${esc(postQuery)}" />
             <select id="p-cat-filter" class="ab-select" style="max-width:140px">
               <option value="">全部分类</option>
-              ${CATEGORIES.map((c) => `<option value="${c}" ${postCat === c ? "selected" : ""}>${c}</option>`).join("")}
+              ${categories.map((c) => `<option value="${esc(c)}" ${postCat === c ? "selected" : ""}>${esc(c)}</option>`).join("")}
+            </select>
+            <select id="p-status" aria-label="发布状态" class="ab-select" style="max-width:115px">
+              <option value="">全部状态</option><option value="draft" ${postStatus==='draft'?'selected':''}>仅草稿</option><option value="published" ${postStatus==='published'?'selected':''}>已发布</option>
             </select>
             <button id="p-search-btn" class="ab-btn">筛选</button>
             <span style="font-size:.82rem;color:var(--muted)">共 ${d.total ?? posts.length} 篇</span>
@@ -429,10 +512,10 @@
         <div id="p-editor" class="ab-editor-box hidden">
           <input type="hidden" id="pe-slug" />
           <div class="ab-row" style="justify-content:space-between;margin-bottom:6px">
-            <b id="pe-heading">✍️ 新建文章</b>
+            <b id="pe-heading">新建文章</b>
             <div class="ab-row">
               <label style="font-size:.82rem;display:flex;align-items:center;gap:4px"><input id="pe-pinned" type="checkbox" /> 置顶</label>
-              <label style="font-size:.82rem;display:flex;align-items:center;gap:4px"><input id="pe-draft" type="checkbox" /> 草稿</label>
+              <span id="pe-state" class="ab-badge">未保存</span>
             </div>
           </div>
           <label class="ab-label">文章标题</label>
@@ -440,28 +523,35 @@
           <div class="ab-row">
             <div class="ab-col">
               <label class="ab-label">分类</label>
-              <select id="pe-cat" class="ab-select">${CATEGORIES.map((c) => `<option value="${c}">${c}</option>`).join("")}</select>
+              <select id="pe-cat" class="ab-select">${categories.map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join("")}</select>
             </div>
             <div class="ab-col"><label class="ab-label">标签（逗号分隔）</label><input id="pe-tags" class="ab-input" placeholder="茶会,光美,日常" /></div>
             <div class="ab-col"><label class="ab-label">心情</label><input id="pe-mood" class="ab-input" placeholder="开心 / 悠闲" /></div>
           </div>
-          <label class="ab-label">封面图 URL（选填）</label>
+          <div class="ab-row">
+            <div class="ab-col"><label class="ab-label" for="pe-description">摘要</label><input id="pe-description" class="ab-input" placeholder="新稿留空时自动提取" /></div>
+            <div class="ab-col"><label class="ab-label" for="pe-weather">天气</label><input id="pe-weather" class="ab-input" /></div>
+          </div>
+          <label class="ab-label" for="pe-cover">封面图 URL（选填）</label>
           <input id="pe-cover" class="ab-input" placeholder="https://..." />
 
           <div class="ab-toolbar">
             <button type="button" class="ab-btn ab-btn-sm" data-ins="\n## 新小节标题\n\n">H2 小节</button>
-            <button type="button" class="ab-btn ab-btn-sm" data-ins="\n![这里是温暖细致的图注](https://图片地址)\n">🖼️ 画廊大图注</button>
-            <button type="button" class="ab-btn ab-btn-sm ab-btn-primary" id="pe-pick-meme">🎭 从表情库插入</button>
-            <button type="button" class="ab-btn ab-btn-sm" data-ins="\n> [!TIP] 今日茶会小记\n> 写一句俏皮的补充或彩蛋。\n">💡 提示框</button>
+            <button type="button" class="ab-btn ab-btn-sm" data-ins="\n![这里是温暖细致的图注](https://图片地址)\n">画廊大图注</button>
+            <button type="button" class="ab-btn ab-btn-sm ab-btn-primary" id="pe-pick-meme">从表情库插入</button>
+            <button type="button" class="ab-btn ab-btn-sm" data-ins="\n> [!TIP] 今日茶会小记\n> 写一句俏皮的补充或彩蛋。\n">提示框</button>
           </div>
           <div class="ab-split">
             <textarea id="pe-content" class="ab-textarea" style="min-height:280px" placeholder="在这里用 Markdown 撰写正文，右侧实时预览…"></textarea>
             <div id="pe-preview" class="ab-preview"><span style="color:var(--muted)">实时预览区…</span></div>
           </div>
           <div class="ab-row" style="margin-top:12px">
-            <button id="pe-save" class="ab-btn ab-btn-primary">💾 保存并发布</button>
-            <button id="pe-cancel" class="ab-btn">收起编辑器</button>
+            <button id="pe-save" class="ab-btn ab-btn-primary">发布文章</button>
+            <button id="pe-draft" class="ab-btn">保存草稿</button>
+            <button id="pe-cancel" class="ab-btn">取消编辑</button>
+            <span id="pe-note" class="ab-hint"></span>
           </div>
+          <div id="pe-feedback" class="ab-feedback" role="alert"></div>
         </div>
 
         <div class="ab-table-wrap">
@@ -472,13 +562,13 @@
                 <td>
                   ${p.pinned ? '<span class="ab-badge ok">置顶</span> ' : ""}
                   ${p.draft ? '<span class="ab-badge warn">草稿</span> ' : ""}
-                  <a href="${esc(blogUrl)}/posts/${encodeURIComponent(p.slug)}" target="_blank" style="color:var(--text);font-weight:600">${esc(p.title)}</a>
+                  ${p.draft ? esc(p.title) : `<a href="${esc(blogUrl)}/posts/${encodeURIComponent(p.slug)}" target="_blank" rel="noopener" style="color:var(--text);font-weight:600">${esc(p.title)}</a>`}
                 </td>
                 <td><span class="ab-badge">${esc(p.category)}</span></td>
                 <td style="color:var(--muted)">${p.word_count || 0}</td>
                 <td style="color:var(--muted);white-space:nowrap">${esc((p.published_at || "").slice(0, 10))}</td>
                 <td class="ab-row" style="flex-wrap:nowrap">
-                  <button class="ab-btn ab-btn-sm" data-push="${esc(p.slug)}" data-title="${esc(p.title)}">📣 推群</button>
+                  ${p.draft ? '' : `<button class="ab-btn ab-btn-sm" data-push="${esc(p.slug)}" data-title="${esc(p.title)}">推群</button>`}
                   <button class="ab-btn ab-btn-sm" data-edit="${esc(p.slug)}">编辑</button>
                   <button class="ab-btn ab-btn-sm ab-btn-danger" data-del="${esc(p.slug)}" data-title="${esc(p.title)}">删除</button>
                 </td>
@@ -494,14 +584,17 @@
         </div>
       </div>`;
 
-    const doFilter = () => {
+    const doFilter = async () => {
+      if (!await mayLeave()) return;
       postQuery = document.getElementById("p-search").value.trim();
       postCat = document.getElementById("p-cat-filter").value;
+      postStatus = document.getElementById("p-status").value;
       postPage = 1;
-      renderPosts();
+      renderTab();
     };
     document.getElementById("p-search-btn").onclick = doFilter;
     document.getElementById("p-cat-filter").onchange = doFilter;
+    document.getElementById("p-status").onchange = doFilter;
     document.getElementById("p-search").onkeydown = (e) => { if (e.key === "Enter") doFilter(); };
 
     const peContent = document.getElementById("pe-content");
@@ -513,7 +606,7 @@
         const t = btn.dataset.ins || "";
         const st = peContent.selectionStart ?? peContent.value.length;
         peContent.value = peContent.value.slice(0, st) + t + peContent.value.slice(st);
-        syncPreview();
+        dirty=true;syncPreview();
         peContent.focus();
       };
     });
@@ -524,14 +617,14 @@
         ...(mdData.cloud_cache || []).map((x) => ({ url: x.url, name: x.character || x.emotion || x.emoji_id, caption: x.caption || x.emotion || "表情" })),
       ];
       if (!allItems.length) return toast("表情库为空，请先到「表情包引擎」添加", true);
-      modalTitle.textContent = "🎭 点击选择要插入正文的表情包";
+      modalTitle.textContent = "点击选择要插入正文的表情包";
       modalBody.innerHTML = `<div class="ab-picker-grid">${allItems.map((it, idx) => `
         <div class="ab-picker-item" data-pick-idx="${idx}" title="${esc(it.caption)}">
           <img src="${esc(it.url)}" alt="${esc(it.name)}" />
           <span>${esc(it.name)}</span>
         </div>`).join("")}</div>`;
       modalFoot.innerHTML = `<button class="ab-btn" id="m-cancel">关闭</button>`;
-      modalEl.classList.remove("hidden");
+      showModal();
       document.getElementById("m-cancel").onclick = closeModal;
       modalBody.querySelectorAll("[data-pick-idx]").forEach((el) => {
         el.onclick = () => {
@@ -540,7 +633,7 @@
           const snippet = `\n![表情:${it.caption}](${mdUrl})\n`;
           const st = peContent.selectionStart ?? peContent.value.length;
           peContent.value = peContent.value.slice(0, st) + snippet + peContent.value.slice(st);
-          syncPreview();
+          dirty=true;syncPreview();
           closeModal();
           peContent.focus();
           toast(`已插入表情「${it.name}」`);
@@ -548,78 +641,97 @@
       });
     };
 
-    document.getElementById("p-new-btn").onclick = () => {
-      document.getElementById("pe-heading").textContent = "✍️ 新建文章";
-      ["pe-slug", "pe-title", "pe-tags", "pe-mood", "pe-cover", "pe-content"].forEach((id) => (document.getElementById(id).value = ""));
-      document.getElementById("pe-cat").value = "日常日记";
-      document.getElementById("pe-pinned").checked = false;
-      document.getElementById("pe-draft").checked = false;
-      syncPreview();
-      document.getElementById("p-editor").classList.remove("hidden");
-    };
-    document.getElementById("pe-cancel").onclick = () => document.getElementById("p-editor").classList.add("hidden");
-    document.getElementById("pe-save").onclick = async () => {
-      const title = document.getElementById("pe-title").value.trim();
-      if (!title || !peContent.value.trim()) return toast("标题和正文不能为空", true);
-      await apiPost("posts/save", {
-        orig_slug: document.getElementById("pe-slug").value.trim(),
-        title,
-        category: document.getElementById("pe-cat").value,
-        tags: document.getElementById("pe-tags").value.split(/[,，]/).map((x) => x.trim()).filter(Boolean),
-        mood: document.getElementById("pe-mood").value.trim(),
-        cover_image: document.getElementById("pe-cover").value.trim(),
-        pinned: document.getElementById("pe-pinned").checked ? 1 : 0,
-        draft: document.getElementById("pe-draft").checked ? 1 : 0,
-        content: peContent.value,
-      });
-      toast("文章已保存并生效！");
-      renderPosts();
-    };
+    const el = key => document.getElementById('pe-'+key);
+    const editor = document.getElementById('p-editor');
+    let version='', lastBody='', requestId='';
+    editor.oninput = () => { dirty=true;el('state').textContent='未保存'; };
+    const fields=['slug','title','description','mood','weather','cover','content'];
+    function openEditor(p={}) {
+      editToken++;
+      const live=Boolean(p.slug && !p.draft);
+      version=p.updated_at||'';lastBody=requestId='';dirty=false;
+      el('heading').textContent=p.slug ? '编辑稿件' : '新建文章';
+      el('state').textContent=live?'已发布':p.slug?'草稿':'未保存';
+      el('save').textContent=live?'更新文章':p.slug?'发布草稿':'发布文章';
+      el('draft').hidden=live;
+      el('note').textContent=!live && settings.auto_push_on_publish && settings.notify_groups ? '首次发布后会推送至必推名单。' : '';
+      el('feedback').textContent='';
+      fields.forEach(k=>el(k).value=p[k==='cover'?'cover_image':k]||'');
+      const category=p.category||defaultCategory;
+      if(!Array.from(el('cat').options).some(o=>o.value===category))el('cat').add(new Option(category,category));
+      el('cat').value=category;
+      let tags=p.tags||[];
+      if(typeof tags==='string'){try{tags=JSON.parse(tags);}catch{tags=tags.split(',');}}
+      el('tags').value=Array.isArray(tags)?tags.join(','):'';
+      el('pinned').checked=Boolean(p.pinned);
+      syncPreview();editor.classList.remove('hidden');
+      editor.scrollIntoView({block:'start'});el('title').focus({preventScroll:true});
+    }
+    document.getElementById('p-new-btn').onclick=async()=>{if(await mayLeave())openEditor();};
+    el('cancel').onclick=async()=>{if(await mayLeave())editor.classList.add('hidden');};
+    async function save(draft) {
+      if(saving)return;
+      const payload={orig_slug:el('slug').value,title:el('title').value.trim(),content:peContent.value,
+        category:el('cat').value,tags:[...new Set(el('tags').value.split(/[,，]/).map(x=>x.trim()).filter(Boolean))],
+        mood:el('mood').value.trim(),description:el('description').value.trim(),weather:el('weather').value.trim(),
+        cover_image:el('cover').value.trim(),pinned:el('pinned').checked,draft};
+      if(!payload.title || !payload.content.trim())return toast('标题和正文不能为空',true);
+      if(!payload.orig_slug && payload.tags.length>8)return toast('新文章最多使用 8 个标签。',true);
+      if(payload.orig_slug) payload.expected_updated_at=version;
+      else {
+        const body=JSON.stringify(payload);
+        if(lastBody!==body) requestId='panel-'+Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-');
+        lastBody=body;payload.request_id=requestId;
+      }
+      if(!draft && !el('draft').hidden && settings.auto_push_on_publish && settings.notify_groups &&
+        !await openConfirm('发布并推送','确定公开这篇文章并通知必推名单中的群聊吗？'))return;
+      saving=true;editor.inert=true;el('feedback').textContent='';
+      try {
+        const result=await apiPost('posts/save',payload);
+        dirty=false;
+        const message = result.duplicate?'已复用保存记录。':result.draft?'草稿已保存。':payload.orig_slug&&!result.published?'文章已更新。':'文章已发布。';
+        toast(message+summarize(result.delivery), Boolean(result.delivery?.failed?.length || result.delivery?.skipped));
+        if(!payload.orig_slug)postQuery=postStatus=postCat='';
+        editor.classList.add('hidden');postPage=1;
+        renderTab();
+      } catch(e) {el('feedback').textContent=e.message||'保存失败。稿件仍保留在编辑器。';report(e);}
+      finally {saving=false;editor.inert=false;}
+    }
+    el('save').onclick=()=>save(false);el('draft').onclick=()=>save(true);
+    editor.onkeydown=e=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='s'){e.preventDefault();save(!el('draft').hidden);}};
 
     contentEl.querySelectorAll("[data-push]").forEach((btn) => {
       btn.onclick = async () => {
         const intro = await openInputModal(`推送《${btn.dataset.title}》到群聊`, {
           label: "爱丽丝吆喝开场白（留空使用默认欢迎语）",
           placeholder: "例如：茶会刚刚发了新日记，快点进来围观吧！",
-          okText: "📣 立即推群",
+          okText: "立即推群",
         });
         if (intro === null) return;
         const r = await apiPost("posts/broadcast", { slug: btn.dataset.push, intro });
-        if (r.skipped) toast(r.skipped, true);
-        else toast(`已推送到 ${(r.sent || []).length} 个群聊！`);
+        toast(summarize(r),Boolean(r.skipped || r.failed?.length));
       };
     });
     contentEl.querySelectorAll("[data-edit]").forEach((btn) => {
       btn.onclick = async () => {
-        const p = await apiGet("posts/get", { slug: btn.dataset.edit });
-        document.getElementById("pe-heading").textContent = `✍️ 编辑文章：${p.slug}`;
-        document.getElementById("pe-slug").value = p.slug;
-        document.getElementById("pe-title").value = p.title || "";
-        document.getElementById("pe-cat").value = CATEGORIES.includes(p.category) ? p.category : "日常日记";
-        document.getElementById("pe-tags").value = (JSON.parse(p.tags || "[]") || []).join(",");
-        document.getElementById("pe-mood").value = p.mood || "";
-        document.getElementById("pe-cover").value = p.cover_image || "";
-        document.getElementById("pe-pinned").checked = Boolean(p.pinned);
-        document.getElementById("pe-draft").checked = Boolean(p.draft);
-        peContent.value = p.content || "";
-        syncPreview();
-        document.getElementById("p-editor").classList.remove("hidden");
-        window.scrollTo({ top: 0, behavior: "smooth" });
+        const ticket=++editToken;
+        const post=await apiGet("posts/get", {slug:btn.dataset.edit});
+        if(ticket===editToken && await mayLeave())openEditor(post);
       };
     });
     contentEl.querySelectorAll("[data-del]").forEach((btn) => {
       btn.onclick = async () => {
         const ok = await openConfirm("确认删除文章", `确定永久删除《${btn.dataset.title}》吗？删除后无法恢复。`);
-        if (!ok) return;
+        if (!ok || !await mayLeave()) return;
         await apiPost("posts/delete", { slug: btn.dataset.del });
         toast("文章已删除");
-        renderPosts();
+        renderTab();
       };
     });
     const prev = document.getElementById("p-prev");
     const next = document.getElementById("p-next");
-    if (prev) prev.onclick = () => { postPage--; renderPosts(); };
-    if (next) next.onclick = () => { postPage++; renderPosts(); };
+    if (prev) prev.onclick = async () => { if(await mayLeave()){postPage--;renderTab();} };
+    if (next) next.onclick = async () => { if(await mayLeave()){postPage++;renderTab();} };
   }
 
   // ==================== 3. 评论互动（未读筛选 + 行内回复） ====================
@@ -635,7 +747,7 @@
     }
     contentEl.innerHTML = `<div class="ab-card">
       <div class="ab-row" style="justify-content:space-between;margin-bottom:14px">
-        <h3 style="margin:0">💬 访客评论管理 (${comments.length})</h3>
+        <h3 style="margin:0">访客评论管理 (${comments.length})</h3>
         <div class="ab-row">
           <button id="c-all" class="ab-btn ab-btn-sm ${!cmtOnlyUnread ? "ab-btn-primary" : ""}">全部留言</button>
           <button id="c-unread" class="ab-btn ab-btn-sm ${cmtOnlyUnread ? "ab-btn-primary" : ""}">仅看待回复</button>
@@ -658,7 +770,7 @@
                   <textarea id="irt-${c.id}" class="ab-textarea" style="min-height:68px" placeholder="以爱丽丝本尊的口吻回复 @${esc(c.author_name)}…"></textarea>
                   <div class="ab-row" style="justify-content:flex-end">
                     <button class="ab-btn ab-btn-sm" data-ircancel="${c.id}">取消</button>
-                    <button class="ab-btn ab-btn-sm ab-btn-primary" data-irsend="${c.id}">🎀 发送回复</button>
+                    <button class="ab-btn ab-btn-sm ab-btn-primary" data-irsend="${c.id}">发送回复</button>
                   </div>
                 </div>
               </td>
@@ -720,7 +832,7 @@
     contentEl.innerHTML = `
       <div class="ab-card">
         <div class="ab-row" style="justify-content:space-between;margin-bottom:14px">
-          <h3 style="margin:0">📸 群聊图文记忆画廊（${imgs.length} 张图 · ${msgs.length} 条对话）</h3>
+          <h3 style="margin:0">群聊图文记忆画廊（${imgs.length} 张图 · ${msgs.length} 条对话）</h3>
           <div class="ab-row">
             <select id="rf-hours" class="ab-select" style="width:120px">
               <option value="24" ${recapHours === 24 ? "selected" : ""}>最近 24 小时</option>
@@ -731,7 +843,7 @@
               <option value="">全部活跃群</option>
               ${groups.map((g) => `<option value="${esc(g)}" ${recapGroup === g ? "selected" : ""}>${esc(fmtGroup(g))}</option>`).join("")}
             </select>
-            <button id="rf-clean" class="ab-btn ab-btn-sm ab-btn-danger">🧹 清理过期缓存</button>
+            <button id="rf-clean" class="ab-btn ab-btn-sm ab-btn-danger">清理过期缓存</button>
           </div>
         </div>
         ${
@@ -743,6 +855,7 @@
                     <div class="ab-img-meta">
                       <div><b>${esc(im.sender_name)}</b> <span style="color:var(--muted)">· ${esc(fmtGroup(im.group_id))}</span></div>
                       <div style="color:var(--muted)">${esc((im.created_at || "").slice(5, 16))}</div>
+                      <div style="color:var(--primary)">${esc(im.vision_caption || '尚无画面描述')}</div>
                       ${im.context_text ? `<div style="color:var(--text)">${esc(im.context_text)}</div>` : ""}
                       <div class="ab-img-id">${esc(im.image_id)}</div>
                       <div class="ab-row" style="margin-top:auto;padding-top:4px">
@@ -758,7 +871,7 @@
       </div>
 
       <div class="ab-card">
-        <h3>💬 最近群聊对话记忆（最新 ${msgs.length} 条）</h3>
+        <h3>最近群聊对话记忆（最新 ${msgs.length} 条）</h3>
         <div style="max-height:320px;overflow-y:auto;display:flex;flex-direction:column;gap:6px;font-size:.84rem">
           ${msgs.slice().reverse().map((m) => `
             <div style="padding:7px 10px;border-radius:9px;background:var(--card-2)">
@@ -792,6 +905,7 @@
           okText: "收编进表情池",
         });
         if (emo === null) return;
+        if(changedForms.has('meme-json')) return toast('请先保存 JSON 改动，再收藏新表情。',true);
         await apiPost("memes/collect", {
           url: btn.dataset.collectImg,
           name: `${btn.dataset.collectName}的群图`,
@@ -803,18 +917,30 @@
     });
 
     // 异步通过受控 bridge 端点加载安全缩略图
-    contentEl.querySelectorAll("[data-thumb-id]").forEach(async (imgEl) => {
+    const queue=[...contentEl.querySelectorAll("[data-thumb-id]")];
+    async function nextThumb() {
+      const imgEl=queue.shift();
+      if(!imgEl?.isConnected)return;
       try {
         const res = await apiGet("recap/thumb", { image_id: imgEl.dataset.thumbId });
         if (res && res.url) {
           imgEl.src = res.url;
           imgEl.onclick = () => openImageModal(`群聊图片预览 · ${imgEl.dataset.thumbId}`, res.url);
         }
-      } catch {}
-    });
+      } catch { imgEl.alt='图片已过期或无法读取'; }
+      await nextThumb();
+    }
+    for(let i=0;i<3;i++) nextThumb();
   }
 
   // ==================== 5. 成长模块与友链（全面支持回填编辑） ====================
+  const selectFields=(record,fields)=>record?Object.fromEntries(fields.map(key=>[key,record[key]])):{};
+  async function reloadGrowth() {
+    if (activeTab!=='growth')return;
+    const pending = Array.from(contentEl.querySelectorAll('input,textarea,select')).filter(el=>changedForms.has(formKey(el))).map(el=>[el.id,el.value,el.checked]);
+    await renderTab();
+    for(const [id,value,checked] of pending){const el=document.getElementById(id);if(el){el.value=value;el.checked=checked;}}
+  }
   async function renderGrowth() {
     const [pgData, wgData, frData] = await Promise.all([apiGet("pages"), apiGet("widgets"), apiGet("friends")]);
     const pages = pgData.pages || [];
@@ -823,17 +949,17 @@
 
     contentEl.innerHTML = `
       <div class="ab-card">
-        <h3>📄 自定义独立页面（/p/:slug）</h3>
+        <h3>自定义独立页面（/p/:slug）</h3>
         <div class="ab-row">
           <input id="g-pslug" class="ab-input ab-col" placeholder="slug (如 about、wishlist)" />
           <input id="g-ptitle" class="ab-input ab-col" placeholder="页面标题" />
-          <input id="g-picon" class="ab-input" style="width:90px" placeholder="🍵" value="📄" />
+          <input id="g-picon" class="ab-input" style="width:90px" placeholder="" value="" />
           <label style="font-size:.82rem;display:flex;align-items:center;gap:4px"><input id="g-pnav" type="checkbox" checked /> 挂顶部导航</label>
         </div>
         <label class="ab-label">Markdown 内容</label>
         <textarea id="g-pcontent" class="ab-textarea"></textarea>
         <div class="ab-row" style="margin:10px 0 16px">
-          <button id="g-psave" class="ab-btn ab-btn-primary">💾 保存 / 更新页面</button>
+          <button id="g-psave" class="ab-btn ab-btn-primary">保存 / 更新页面</button>
           <button id="g-preset" class="ab-btn">清空表单</button>
         </div>
         <div class="ab-table-wrap">
@@ -853,17 +979,17 @@
       </div>
 
       <div class="ab-card">
-        <h3>🧩 自定义模块挂件（侧边栏 / 首页顶部）</h3>
+        <h3>自定义模块挂件（侧边栏 / 首页顶部）</h3>
         <div class="ab-row">
           <input id="g-wkey" class="ab-input ab-col" placeholder="唯一 key (如 alice-tea-menu)" />
           <input id="g-wtitle" class="ab-input ab-col" placeholder="模块标题" />
-          <input id="g-wicon" class="ab-input" style="width:90px" placeholder="🍵" value="✨" />
+          <input id="g-wicon" class="ab-input" style="width:90px" placeholder="" value="" />
           <select id="g-wplace" class="ab-select" style="width:140px"><option value="sidebar">侧边栏</option><option value="home_top">首页顶部</option></select>
         </div>
         <label class="ab-label">Markdown 内容</label>
         <textarea id="g-wcontent" class="ab-textarea"></textarea>
         <div class="ab-row" style="margin:10px 0 16px">
-          <button id="g-wsave" class="ab-btn ab-btn-primary">💾 保存 / 更新模块</button>
+          <button id="g-wsave" class="ab-btn ab-btn-primary">保存 / 更新模块</button>
           <button id="g-wreset" class="ab-btn">清空表单</button>
         </div>
         <div class="ab-table-wrap">
@@ -883,7 +1009,7 @@
       </div>
 
       <div class="ab-card">
-        <h3>🤝 茶会友链管理 (${friends.length})</h3>
+        <h3>茶会友链管理 (${friends.length})</h3>
         <div class="ab-row" style="margin-bottom:12px">
           <input id="fr-name" class="ab-input ab-col" placeholder="朋友昵称 *" />
           <input id="fr-url" class="ab-input ab-col" placeholder="站点链接 https://... *" />
@@ -904,32 +1030,40 @@
         </div>
       </div>`;
 
-    document.getElementById("g-preset").onclick = () => {
+    async function resetForm(key) {
+      if(changedForms.has(key) && !await openConfirm('修改尚未保存','确认放弃这个表单中的修改吗？'))return false;
+      saved(key);return true;
+    }
+    document.getElementById("g-preset").onclick = async () => {
+      if(!await resetForm('page'))return;
       ["g-pslug", "g-ptitle", "g-pcontent"].forEach((id) => (document.getElementById(id).value = ""));
-      document.getElementById("g-picon").value = "📄";
+      document.getElementById("g-picon").value = "";
       document.getElementById("g-pnav").checked = true;
     };
-    document.getElementById("g-wreset").onclick = () => {
+    document.getElementById("g-wreset").onclick = async () => {
+      if(!await resetForm("widget"))return;
       ["g-wkey", "g-wtitle", "g-wcontent"].forEach((id) => (document.getElementById(id).value = ""));
-      document.getElementById("g-wicon").value = "✨";
+      document.getElementById("g-wicon").value = "";
     };
     contentEl.querySelectorAll("[data-pedit]").forEach((btn) => {
-      btn.onclick = () => {
+      btn.onclick = async () => {
+        if(!await resetForm("page"))return;
         const p = pages[Number(btn.dataset.pedit)];
         document.getElementById("g-pslug").value = p.slug || "";
         document.getElementById("g-ptitle").value = p.title || "";
-        document.getElementById("g-picon").value = p.icon || "📄";
+        document.getElementById("g-picon").value = p.icon || "";
         document.getElementById("g-pnav").checked = Boolean(p.show_in_nav);
         document.getElementById("g-pcontent").value = p.content || "";
         toast(`已加载页面 /p/${p.slug} 到编辑器`);
       };
     });
     contentEl.querySelectorAll("[data-wedit]").forEach((btn) => {
-      btn.onclick = () => {
+      btn.onclick = async () => {
+        if(!await resetForm("widget"))return;
         const w = widgets[Number(btn.dataset.wedit)];
         document.getElementById("g-wkey").value = w.widget_key || "";
         document.getElementById("g-wtitle").value = w.title || "";
-        document.getElementById("g-wicon").value = w.icon || "✨";
+        document.getElementById("g-wicon").value = w.icon || "";
         document.getElementById("g-wplace").value = w.placement || "sidebar";
         document.getElementById("g-wcontent").value = w.content || "";
         toast(`已加载模块 ${w.widget_key} 到编辑器`);
@@ -939,23 +1073,23 @@
       await apiPost("pages/save", {
         slug: document.getElementById("g-pslug").value.trim(),
         title: document.getElementById("g-ptitle").value.trim(),
-        icon: document.getElementById("g-picon").value.trim() || "📄",
+        icon: document.getElementById("g-picon").value.trim() || "",
         content: document.getElementById("g-pcontent").value,
         show_in_nav: document.getElementById("g-pnav").checked ? 1 : 0,
-        enabled: 1,
+        ...selectFields(pages.find(p=>p.slug===document.getElementById('g-pslug').value.trim().toLowerCase()),['enabled','description','sort_order']),
       });
-      toast("自定义页面已生效！"); renderGrowth();
+      toast("自定义页面已保存。"); await reloadGrowth();
     };
     document.getElementById("g-wsave").onclick = async () => {
       await apiPost("widgets/save", {
         widget_key: document.getElementById("g-wkey").value.trim(),
         title: document.getElementById("g-wtitle").value.trim(),
-        icon: document.getElementById("g-wicon").value.trim() || "✨",
+        icon: document.getElementById("g-wicon").value.trim() || "",
         placement: document.getElementById("g-wplace").value,
         content: document.getElementById("g-wcontent").value,
-        widget_type: "markdown", enabled: 1,
+        ...selectFields(widgets.find(w=>w.widget_key===document.getElementById('g-wkey').value.trim().toLowerCase()),['widget_type','enabled','sort_order']),
       });
-      toast("自定义模块已生效！"); renderGrowth();
+      toast("自定义模块已保存。"); await reloadGrowth();
     };
     document.getElementById("fr-add").onclick = async () => {
       const name = document.getElementById("fr-name").value.trim();
@@ -966,44 +1100,44 @@
         avatar: document.getElementById("fr-avatar").value.trim(),
         description: document.getElementById("fr-desc").value.trim(),
       });
-      toast("友链已添加！"); renderGrowth();
+      toast("友链已添加！"); await reloadGrowth();
     };
     contentEl.querySelectorAll("[data-pdel]").forEach((b) => (b.onclick = async () => {
       if (!(await openConfirm("删除自定义页面", `确定删除 /p/${b.dataset.pdel} 吗？`))) return;
-      await apiPost("pages/delete", { slug: b.dataset.pdel }); toast("已删除"); renderGrowth();
+      await apiPost("pages/delete", { slug: b.dataset.pdel }); toast("已删除"); await reloadGrowth();
     }));
     contentEl.querySelectorAll("[data-wdel]").forEach((b) => (b.onclick = async () => {
       if (!(await openConfirm("删除自定义模块", `确定删除模块 ${b.dataset.wdel} 吗？`))) return;
-      await apiPost("widgets/delete", { widget_key: b.dataset.wdel }); toast("已删除"); renderGrowth();
+      await apiPost("widgets/delete", { widget_key: b.dataset.wdel }); toast("已删除"); await reloadGrowth();
     }));
     contentEl.querySelectorAll("[data-fdel]").forEach((b) => (b.onclick = async () => {
       if (!(await openConfirm("删除友链", "确定移除这条友链吗？"))) return;
-      await apiPost("friends/delete", { id: Number(b.dataset.fdel) }); toast("已删除"); renderGrowth();
+      await apiPost("friends/delete", { id: Number(b.dataset.fdel) }); toast("已删除"); await reloadGrowth();
     }));
   }
 
   // ==================== 6. 表情包引擎 2.0（双源试搜 + Magpie 上云记录 + 可视化编辑 + 坏链检测） ====================
   let memeJsonMode = false;
+  let pendingMeme = {};
   let memeFilter = "";
   let memeBrokenSet = new Set();
+  let memeGeneration = 0;
 
   async function renderMemes() {
+    const generation=++memeGeneration;
     const d = await apiGet("memes/status");
+    if(generation!==memeGeneration)return;
+    for(const el of contentEl.querySelectorAll('input,select,textarea')) {
+      if(changedForms.has(formKey(el))) pendingMeme[el.id]=el.value;
+    }
     const st = d.status || {};
-    const pool = Array.isArray(d.pool) ? d.pool : [];
+    const pool = Array.isArray(d.pool) ? d.pool.filter(it=>it && typeof it === "object") : [];
     const cloudCache = Array.isArray(d.cloud_cache) ? d.cloud_cache : [];
 
-    const filteredPool = pool
-      .map((item, idx) => ({ item, idx }))
-      .filter(({ item }) => {
-        if (!memeFilter) return true;
-        const hay = `${item.name || ""} ${item.emotion || ""} ${item.caption || ""} ${(item.tags || []).join(" ")}`.toLowerCase();
-        return hay.includes(memeFilter.toLowerCase());
-      });
-
+    const filteredPool = pool.map((item, idx) => ({ item, idx }));
     contentEl.innerHTML = `
       <div class="ab-card">
-        <h3>🎭 表情包引擎 2.0 · 模式与双源联调</h3>
+        <h3>表情包引擎 2.0 · 模式与双源联调</h3>
         <div class="ab-row" style="margin-bottom:12px">
           <span class="ab-badge ${st.magpie_available ? "ok" : "warn"}">meme_magpie：${st.magpie_available ? "已就绪" : "未检测到"}</span>
           <span class="ab-badge ${st.ferry_available ? "ok" : "warn"}">imgbed_ferry：${st.ferry_available ? "已就绪" : "未检测到"}</span>
@@ -1026,21 +1160,21 @@
           </div>
         </div>
         <div class="ab-row" style="margin-top:12px">
-          <button id="m-save-mode" class="ab-btn ab-btn-primary">💾 保存模式配置</button>
+          <button id="m-save-mode" class="ab-btn ab-btn-primary">保存模式配置</button>
           <select id="m-test-src" class="ab-select" style="width:140px;margin-left:auto">
             <option value="magpie">试搜 Magpie 库</option>
             <option value="builtin">试搜通用表情池</option>
           </select>
           <input id="m-test-q" class="ab-input" style="max-width:200px" placeholder="输入情绪词，如 开心 / 喝茶" />
-          <button id="m-test-btn" class="ab-btn">🔍 在线试搜</button>
+          <button id="m-test-btn" class="ab-btn">在线试搜</button>
         </div>
         <div id="m-test-out" class="hidden" style="margin-top:12px;padding:12px;border-radius:10px;background:var(--card-2)"></div>
       </div>
 
       <div class="ab-card">
         <div class="ab-row" style="justify-content:space-between;margin-bottom:10px">
-          <h3 style="margin:0">📜 Magpie 已上云直链缓存 & 使用记录（${cloudCache.length} 张 · 二次命中 0ms 秒出）</h3>
-          ${cloudCache.length ? '<button id="m-clear-cache" class="ab-btn ab-btn-sm ab-btn-danger">🧹 清空全部缓存</button>' : ""}
+          <h3 style="margin:0">Magpie 已上云直链缓存 & 使用记录（${cloudCache.length} 张 · 命中时复用已上传链接）</h3>
+          ${cloudCache.length ? '<button id="m-clear-cache" class="ab-btn ab-btn-sm ab-btn-danger">清空全部缓存</button>' : ""}
         </div>
         ${
           cloudCache.length
@@ -1066,10 +1200,10 @@
 
       <div class="ab-card">
         <div class="ab-row" style="justify-content:space-between;margin-bottom:10px">
-          <h3 style="margin:0">🖼️ 通用内置表情包池（${filteredPool.length}/${pool.length} 张）</h3>
+          <h3 style="margin:0">通用内置表情包池（<span id="m-count">${pool.length}</span>/${pool.length} 张）</h3>
           <div class="ab-row">
-            <input id="m-filter" class="ab-input" style="max-width:170px" placeholder="按名称/情绪筛选…" value="${esc(memeFilter)}" />
-            <button id="m-health-btn" class="ab-btn ab-btn-sm">🩺 一键坏链检测</button>
+            <input id="m-filter" ${memeJsonMode ? "hidden" : ""} class="ab-input" style="max-width:170px" placeholder="按名称/情绪筛选…" value="${esc(memeFilter)}" />
+            <button id="m-health-btn" class="ab-btn ab-btn-sm">一键坏链检测</button>
             <button id="m-toggle-json" class="ab-btn ab-btn-sm">${memeJsonMode ? "可视化卡片" : "高级 JSON"}</button>
           </div>
         </div>
@@ -1086,7 +1220,7 @@
               </div>
               <div class="ab-meme-grid">
                 ${filteredPool.map(({ item, idx }) => `
-                  <div class="ab-meme-card ${memeBrokenSet.has(idx) ? "is-broken" : ""}">
+                  <div data-meme-index="${idx}" class="ab-meme-card ${memeBrokenSet.has(idx) ? "is-broken" : ""}">
                     <img class="ab-meme-thumb" src="${esc(item.url)}" data-preview-img="${esc(item.url)}" alt="${esc(item.name)}" />
                     <div class="ab-row" style="justify-content:space-between">
                       <b style="font-size:.85rem">${esc(item.name || "未命名")}</b>
@@ -1104,23 +1238,54 @@
         }
       </div>`;
 
-    const saveAll = async (newPool) => {
-      await apiPost("memes/config", {
+    for (const [id, value] of Object.entries(pendingMeme)) {
+      const el = document.getElementById(id);
+      if(el && changedForms.has(formKey(el))) el.value=value;
+    }
+    const saveAll = async (newPool, savedForm) => {
+      const body = {
         mode: document.getElementById("m-mode").value,
         imgbed_folder: document.getElementById("m-folder").value.trim(),
-        pool: newPool,
-      });
+      };
+      if (newPool) body.pool=newPool;
+      try { await apiPost("memes/config",body); }
+      catch(error) { report(error);return false; }
+      if(savedForm) saved(savedForm);
+      if(newPool) memeBrokenSet.clear();
+      for(const id of Object.keys(pendingMeme)) {
+        const el=document.getElementById(id);
+        if(el&&!changedForms.has(formKey(el))) delete pendingMeme[id];
+      }
       toast("表情包配置已保存！");
-      renderMemes();
+      renderMemes().catch(report);
+      return true;
     };
 
-    document.getElementById("m-save-mode").onclick = () => saveAll(pool);
-    document.getElementById("m-toggle-json").onclick = () => { memeJsonMode = !memeJsonMode; renderMemes(); };
+    document.getElementById("m-save-mode").onclick = () => saveAll();
+    document.getElementById("m-toggle-json").onclick = async () => {
+      if(memeJsonMode && changedForms.has('meme-json')) {
+        if(!await openConfirm('表情池尚未保存','切换到卡片会放弃 JSON 修改，确定切换吗？'))return;
+        saved('meme-json');delete pendingMeme['m-pool-json'];
+      }
+      memeJsonMode = !memeJsonMode;
+      await renderMemes();
+    };
     const mf = document.getElementById("m-filter");
-    if (mf) {
-      mf.onkeydown = (e) => { if (e.key === "Enter") { memeFilter = mf.value.trim(); renderMemes(); } };
-      mf.onchange = () => { memeFilter = mf.value.trim(); renderMemes(); };
-    }
+    const filterPool = () => {
+      if (memeJsonMode) return;
+      memeFilter=mf.value.trim();
+      let count=0;
+      for(const card of contentEl.querySelectorAll('[data-meme-index]')) {
+        const item=pool[Number(card.dataset.memeIndex)];
+        const hay=[item.name,item.emotion,item.caption,...(Array.isArray(item.tags)?item.tags:[])].join(' ');
+        const match=hay.toLowerCase().includes(memeFilter.toLowerCase());
+        card.hidden=!match;
+        if(match)count++;
+      }
+      document.getElementById('m-count').textContent=String(count);
+    };
+    mf.oninput=filterPool;
+    filterPool();
 
     contentEl.querySelectorAll("[data-preview-img]").forEach((img) => {
       img.onclick = () => openImageModal("表情大图预览", img.dataset.previewImg);
@@ -1131,7 +1296,7 @@
       const r = await apiPost("memes/health", {});
       memeBrokenSet = new Set((r.results || []).filter((x) => !x.ok).map((x) => x.index));
       if (r.broken > 0) toast(`检测完成：发现 ${r.broken} 张失效链接（已标红）`, true);
-      else toast(`检测完成：全部 ${r.total} 张表情图片链接健康 ✓`);
+      else toast(`检测完成：全部 ${r.total} 张表情图片链接健康 `);
       renderMemes();
     };
 
@@ -1153,6 +1318,7 @@
     });
     contentEl.querySelectorAll("[data-collect-cloud]").forEach((b) => {
       b.onclick = async () => {
+        if(changedForms.has('meme-json')) return toast('请先保存 JSON 改动，再收藏新表情。',true);
         await apiPost("memes/collect", {
           url: b.dataset.collectCloud,
           name: b.dataset.ccName,
@@ -1199,7 +1365,7 @@
         try {
           const parsed = JSON.parse(document.getElementById("m-pool-json").value);
           if (!Array.isArray(parsed)) throw new Error("必须是 JSON 数组");
-          await saveAll(parsed);
+          await saveAll(parsed, 'meme-json');
         } catch (e) {
           toast("JSON 格式错误：" + e.message, true);
         }
@@ -1219,13 +1385,13 @@
             caption: document.getElementById("mn-cap").value.trim(),
           },
         ];
-        await saveAll(nextPool);
+        await saveAll(nextPool, 'meme-add');
       };
       contentEl.querySelectorAll("[data-medit]").forEach((btn) => {
         btn.onclick = () => {
           const idx = Number(btn.dataset.medit);
           const it = pool[idx];
-          modalTitle.textContent = `✏️ 编辑表情：${it.name || ""}`;
+          modalTitle.textContent = `编辑表情：${it.name || ""}`;
           modalBody.innerHTML = `
             <label class="ab-label" style="margin-top:0">表情名称</label>
             <input id="me-name" class="ab-input" value="${esc(it.name || "")}" />
@@ -1238,7 +1404,7 @@
           modalFoot.innerHTML = `
             <button class="ab-btn" id="m-cancel">取消</button>
             <button class="ab-btn ab-btn-primary" id="m-ok">保存修改</button>`;
-          modalEl.classList.remove("hidden");
+          showModal();
           document.getElementById("m-cancel").onclick = closeModal;
           document.getElementById("m-ok").onclick = async () => {
             const emo = document.getElementById("me-emo").value.trim() || "日常";
@@ -1254,14 +1420,15 @@
                   }
                 : x
             );
-            closeModal();
-            await saveAll(updated);
+            if (!updated[idx].url) return toast('图片 URL 不能为空',true);
+            if (await saveAll(updated)) closeModal();
           };
         };
       });
       contentEl.querySelectorAll("[data-mdel]").forEach((btn) => {
         btn.onclick = async () => {
           const idx = Number(btn.dataset.mdel);
+          if(!await openConfirm('移除表情',`确定从表情池移除「${pool[idx].name || '未命名'}」吗？`)) return;
           const nextPool = pool.filter((_, i) => i !== idx);
           await saveAll(nextPool);
         };
@@ -1273,12 +1440,19 @@
   async function renderSettings() {
     const s = await apiGet("settings");
     const hue = Number(s.theme_hue || 265);
+    const lineSettings = ['home_subtitles'];
+    const initial = {...s,theme_hue:String(hue)};
+    for(const key of lineSettings){
+      try{initial[key]=(Array.isArray(s[key])?s[key]:JSON.parse(s[key]||'[]')).join('\n');}
+      catch{initial[key]=s[key]||'';}
+    }
     contentEl.innerHTML = `
+      <div class="ab-card carousel-editor" id="ab-carousel">正在读取轮播图…</div>
       <div class="ab-card">
-        <h3>🏠 基础信息</h3>
+        <h3>基础信息</h3>
         <div class="ab-row">
           <div class="ab-col"><label class="ab-label">博客标题</label><input id="s-site_title" class="ab-input" value="${esc(s.site_title ?? "")}" /></div>
-          <div class="ab-col"><label class="ab-label">首页主大字 (Hero Title)</label><input id="s-home_title" class="ab-input" value="${esc(s.home_title ?? "")}" /></div>
+          <div class="ab-col"><label class="ab-label">首页英文标题</label><input id="s-home_title" class="ab-input" value="${esc(s.home_title ?? "")}" /></div>
         </div>
         <label class="ab-label">站点副标题</label><input id="s-site_subtitle" class="ab-input" value="${esc(s.site_subtitle ?? "")}" />
         <div class="ab-row">
@@ -1286,12 +1460,14 @@
           <div class="ab-col"><label class="ab-label">网易云歌单 ID</label><input id="s-music_playlist_id" class="ab-input" value="${esc(s.music_playlist_id ?? "")}" /></div>
           <div class="ab-col"><label class="ab-label">Bangumi 用户 ID</label><input id="s-bangumi_user_id" class="ab-input" value="${esc(s.bangumi_user_id ?? "")}" /></div>
         </div>
+        <label class="ab-label" for="s-home_subtitles">爱丽丝的台词，每行一句</label>
+        <textarea id="s-home_subtitles" class="ab-textarea" style="min-height:92px">${esc(initial.home_subtitles)}</textarea>
         <label class="ab-label">博主个人简介</label>
         <textarea id="s-profile_bio" class="ab-textarea" style="min-height:72px">${esc(s.profile_bio ?? "")}</textarea>
       </div>
 
       <div class="ab-card">
-        <h3>📢 茶会公告与默认主题色相</h3>
+        <h3>茶会公告与默认主题色相</h3>
         <div class="ab-row">
           <div class="ab-col"><label class="ab-label">公告标题</label><input id="s-announcement_title" class="ab-input" value="${esc(s.announcement_title ?? "")}" /></div>
           <div class="ab-col">
@@ -1304,22 +1480,41 @@
       </div>
 
       <div class="ab-card">
-        <h3>🎨 高级自定义 CSS（实时注入前台）</h3>
+        <h3>高级自定义 CSS（实时注入前台）</h3>
         <textarea id="s-custom_css" class="ab-textarea" style="min-height:110px;font-family:monospace" placeholder="/* 可选：输入自定义 CSS 覆写前台样式 */">${esc(s.custom_css ?? "")}</textarea>
-        <div style="margin-top:14px"><button id="s-save" class="ab-btn ab-btn-primary">💾 保存全部站点设置</button></div>
+        <div style="margin-top:14px"><button id="s-save" class="ab-btn ab-btn-primary">保存修改</button></div>
       </div>`;
 
+    const carousel = document.getElementById('ab-carousel');
+    window.mountCarousel(carousel,{
+      load: () => apiGet('banners'),
+      save: payload => apiPost('banners/save',payload),
+      upload: data => apiPost('banners/upload',{data}),
+      dirty: value => {
+        if(value){changedForms.add('carousel');dirty=true;}
+        else saved('carousel');
+      },
+      busy: value => { saving=value;contentEl.inert=value; },
+      confirm: openConfirm,toast,
+    }).catch(error => {
+      if (error.name!=='AbortError') carousel.textContent='轮播图读取失败。'+error.message;
+    });
     const hueInput = document.getElementById("s-theme_hue");
     hueInput.oninput = () => {
       document.getElementById("s-hue-txt").textContent = hueInput.value + "°";
       document.getElementById("s-hue-dot").style.background = `oklch(0.65 0.17 ${hueInput.value})`;
     };
     document.getElementById("s-save").onclick = async () => {
-      const keys = ["site_title", "site_subtitle", "theme_hue", "profile_name", "profile_bio", "announcement_title", "announcement_content", "home_title", "music_playlist_id", "bangumi_user_id", "custom_css"];
+      const keys = ["site_title", "site_subtitle", "theme_hue", "profile_name", "profile_bio", "announcement_title", "announcement_content", "home_title", ...lineSettings, "music_playlist_id", "bangumi_user_id", "custom_css"];
       const body = {};
-      keys.forEach((k) => (body[k] = document.getElementById("s-" + k).value));
+      for(const k of keys) {
+        const value=document.getElementById('s-'+k).value;
+        if(value!==(initial[k]??''))body[k]=lineSettings.includes(k)?value.split('\n').map(line=>line.trim()).filter(Boolean):value;
+      }
+      if(!Object.keys(body).length){saved('settings');toast('没有需要保存的更改。');return;}
       await apiPost("settings/save", body);
-      toast("站点设置已实时同步到 Cloudflare D1！");
+      for (const k of keys) initial[k]=document.getElementById("s-"+k).value;
+      toast("站点设置已保存。");
     };
   }
 
@@ -1342,7 +1537,7 @@
           <p style="font-size:.84rem;color:var(--muted);margin:6px 0">${esc(t.desc)}</p>
           <pre class="ab-pre" id="tpl-${i}">${esc(t.prompt)}</pre>
           <div class="ab-row">
-            <button class="ab-btn ab-btn-primary" data-copy="tpl-${i}">📋 复制提示词</button>
+            <button class="ab-btn ab-btn-primary" data-copy="tpl-${i}">复制提示词</button>
             <button class="ab-btn" data-copy-cron="${esc(t.cron)}">⏱️ 复制 Cron (${esc(t.cron)})</button>
           </div>
         </div>
@@ -1350,13 +1545,13 @@
     </div>`;
     contentEl.querySelectorAll("[data-copy]").forEach((btn) => {
       btn.onclick = async () => {
-        await copyText(document.getElementById(btn.dataset.copy).textContent);
+        if(!await copyText(document.getElementById(btn.dataset.copy).textContent))return toast("复制失败，请手动选择文字。",true);
         toast("提示词已复制到剪贴板！");
       };
     });
     contentEl.querySelectorAll("[data-copy-cron]").forEach((btn) => {
       btn.onclick = async () => {
-        await copyText(btn.dataset.copyCron);
+        if(!await copyText(btn.dataset.copyCron))return toast("复制失败，请手动选择表达式。",true);
         toast("Cron 表达式已复制：" + btn.dataset.copyCron);
       };
     });

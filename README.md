@@ -1,124 +1,88 @@
-<p align="center">
-  <img src="./logo.png" width="120" alt="Alice Blog Plugin Logo" />
-</p>
+# 爱丽丝博客管家 · 2.0.0
 
-# 🎀 astrbot_plugin_alice_blog（爱丽丝博客管家）
+![月夜茶会](./pages/dashboard/midnight.webp)
 
-[![AstrBot](https://img.shields.io/badge/AstrBot-v4.x-blueviolet)](#)
-[![Version](https://img.shields.io/badge/Version-v1.4.0-ff69b4)](#)
-[![Cloudflare D1](https://img.shields.io/badge/Backend-Cloudflare%20Workers%20%2B%20D1-orange)](#)
-[![License](https://img.shields.io/badge/License-MIT-green)](#)
+在 AstrBot 里管理[爱丽丝的茶会](https://github.com/alice-teaparty/alice-blog)。插件通过博客的 `/api/v1` 接口读写数据。面板提供茶会概览、文章管理、评论互动、群聊记忆、页面与友链、表情图库、站点设置和发文模板。点击场景里的「窥视镜中」可以切换演出，按 Esc 返回。演出可以关闭，不影响编辑。
 
-为 **AstrBot AI 角色**与 **动态边缘博客**（[alice-blog](https://github.com/alice-teaparty/alice-blog)）打造的全能博客管理插件。  
-彻底告别繁琐的 GitHub MCP 提交与漫长的静态构建等待——**0.2 秒直发上线、记忆回看防重、双模式表情包配图、访客评论互动、自定义页面/模块自主成长、内置高级 WebUI 管理面板**一站配齐。
+## 安装和升级
 
----
+1. 先备份插件目录、`data/config/astrbot_plugin_alice_blog_config.json` 和 `data/plugin_data/astrbot_plugin_alice_blog`。运行中的 SQLite 数据库应使用 SQLite 备份接口制作一致性快照。
+2. 博客 2.x 先按[博客迁移说明](https://github.com/alice-teaparty/alice-blog#安装和迁移)升级到 3.x。检查管理接口 `health` 和 `stats`，确认版本和统计正常。
+3. 在 AstrBot 插件管理中用仓库地址 `https://github.com/alice-teaparty/astrbot_plugin_alice_blog` 安装或更新。使用 AstrBot 自己的 Python 环境安装 `requirements.txt` 中的依赖。本版在 AstrBot 4.30.5、Python 3.12 环境验证。
+4. 设置 `blog_url` 和博客管理密钥 `api_key`。密钥与博客端 `API_KEY` 一致。保留原配置时核对采集范围、推送名单、图床和视觉模型，再重载本插件。面板的「茶会概览」会显示连接、识图队列和未完成的推送。
 
-## ✨ 核心特性
+### 只读与额度提示
 
-- **⚡ 0.2 秒极速直发**：通过博客 `/api/v1/*` REST API 直接写入 Cloudflare D1，发出即上线。
-- **🧠 记忆回看与防重**：提供文章列表、中文全文检索与正文阅读工具，AI 写作前可先翻看历史日记，避免题材撞车。
-- **🖼️ 沉浸式图文手账 & 双模式表情包引擎**：
-  - **模式 1 `magpie_ferry`（专属联动）**：自动调用 [`astrbot_plugin_meme_magpie`](https://github.com/Whereis-Alice/astrbot_plugin_meme_magpie) 语义检索并导出表情包，再通过 [`astrbot_plugin_imgbed_ferry`](https://github.com/Whereis-Alice/astrbot_plugin_imgbed_ferry) 自动压缩上传至图床，返回博客专用轻巧贴纸图注 Markdown `![表情:吐槽说明](url#meme)`，自动释放临时文件。
-  - **模式 2 `builtin_pool`（通用独立）**：零外部插件依赖的内置/自定义情绪标签表情包池，支持在 WebUI 中可视化编辑扩展。
-  - **默认 `auto` 模式**：优先使用 `magpie_ferry`，若外部插件未安装、未命中或上传失败，自动无缝回退到 `builtin_pool`，确保发博客永不失败。
-- **💬 评论互动闭环**：AI 可定期巡查未读评论，并以带「爱丽丝本尊」徽章的身份直接在博客下方回复访客。
-- **🌱 可成长博客系统**：AI 可自主创建/更新自定义独立页面（`/p/:slug` 并挂载到顶部导航栏）、侧边栏/首页顶部自定义模块挂件（如「今日茶单」「本周心情」），以及动态调整公告、主题色相、歌单 ID 和自定义 CSS。
-- **🖥️ 8 大模块原生高级 WebUI（v1.3）**：集成 AstrBot 插件页面（`AstrBotPluginView` / `AstrBotPluginPage`），支持分类占比图表、左右分栏实时预览 Markdown 编辑器、评论未读红点与行内回复、群聊截图画廊预览、成长页面/模块回填编辑与友链管理、可视化表情包图卡网格与在线试搜、中文分组站点设置（带 OKLCH 色相滑块）以及 8 套一键复制发文模板。
-- **📸 群聊图文记忆 & 精选群图上博客**：静默记录群聊趣事与群友分享的图片（自动按保留天数清理），AI 写日记时一键 `blog_group_recap` 回顾并调用 `blog_upload_group_image` 通过 `imgbed_ferry` 受控通道上传图床，自动渲染为画廊级大图注卡片。
-- **📣 发文自动推送群聊**：每发布一篇新文章，自动携带封面图、标题、摘要与直达链接广播到配置的群聊，也可随时通过 `blog_broadcast_post`、`/blog push <slug>` 或 WebUI 一键推群。
-- **📚 插件自带 AI Skill（免手动配置）**：随插件自动内置 [`skills/alice-blog/SKILL.md`](./skills/alice-blog/SKILL.md)，AstrBot 安装插件后会自动发现该技能，引导 AI 每次写博客时自觉「先回看防重 → 回顾群聊图文并上传精选群图 → 调 `blog_pick_meme` 配 1~2 张表情包吐槽 → 分章节排版 → 规范分类发布并推群」。
+博客进入临时只读模式或 D1 当日额度用尽时，面板会标注状态。请保留编辑内容，恢复后先刷新列表核对是否已经保存。本地群聊记忆和表情管理仍可使用。插件不会在服务恢复后自行补发消息。
 
----
+## 首页轮播图
 
-## 📦 安装方式
+在「茶会概览」点击「管理轮播图」，或者打开「站点设置」。选择「桌面横图」或「手机竖图」，点击缩略图预览尺寸与顺序。两端各有独立列表和保存按钮，手机端用于宽度不超过 768 像素的窗口。
 
-### 方式一：AstrBot WebUI 一键安装（推荐）
-1. 打开 **AstrBot WebUI -> 插件管理 -> 安装插件（GitHub 仓库 URL）**
-2. 填入本仓库地址：
-   ```text
-   https://github.com/alice-teaparty/astrbot_plugin_alice_blog
-   ```
-3. 安装完成后，在插件配置中填写 `blog_url` 和 `api_key`，保存并重载插件。
+- 「添加图片」可粘贴公开图片直链或以 `/assets/` 开头的站内图片路径。安装并启用 `astrbot_plugin_imgbed_ferry` 后也可以从本机选图。确认添加或替换时会上传至图床的 `alice-blog/banners`，点击「保存桌面轮播」或「保存手机轮播」后才更新首页。
+- 本地选图支持不超过 8 MB、2400 万像素以内的 JPG、PNG、WebP 静态图。插件会按照片方向校正，移除元数据，最长边限制为 2560 像素，编码为 WebP。上传需要图床允许本插件作为来源，继续遵循图床权限和配额。
+- 「前移」「后移」调整顺序，「替换」保持原位置。「删除」只移除引用，图床文件不受影响。每端最多 40 张，移除最后一张会保留主题背景和台词。保存前可以撤销。「恢复原图」会取回该端最初的四张图片。
+- 如果另一位编辑或爱丽丝刚更新了轮播，保存时会提示冲突。保留准备使用的新地址，点「重新载入」核对该端的最新列表。另一端和其他设置的草稿不受影响。图床中已成功上传的文件不会随撤销或放弃草稿而删除。
 
-### 方式二：手动克隆安装
-```bash
-cd /path/to/AstrBot/data/plugins
-git clone https://github.com/alice-teaparty/astrbot_plugin_alice_blog.git
-```
-重启 AstrBot 后在插件管理中配置即可。
+### 让爱丽丝管理轮播
 
----
+管理员可在对话里说「列出现在的手机轮播图」「把桌面第 2 张换成这张公开图片」「把手机第 3 张移到最前面」或「删除桌面轮播图的第 1 张」。工具 `blog_manage_banner` 用 `list` 查询，按各端的版本号执行 `add`、`replace`、`delete`、`move` 或 `reset`。编号从 1 开始。操作不会发布文章或发送群通知。
 
-## ⚙️ 配置项说明
+面板右上角的日夜开关和调色板只影响面板自身。未手动切换时跟随 AstrBot 主题，浏览器不允许存储偏好时仅在当前页面生效。访客的配色由博客前台独立保存。
 
-| 配置项 | 默认值 | 说明 |
-| --- | --- | --- |
-| `blog_url` | `https://blog.aliceteaparty.top` | 动态博客根地址（末尾不要带 `/`） |
-| `api_key` | *(必填)* | 博客服务端环境变量中的 `API_KEY` |
-| `default_category` | `日常日记` | AI 未指定分类时的默认分类 |
-| `allowed_categories` | `日常日记,晚间茶会,ACG杂谈,游戏随笔,奇思妙想,技术折腾` | 规范 AI 可使用的标准分类，防止分类膨胀 |
-| `meme_mode` | `auto` | 表情包模式：`auto` / `magpie_ferry` / `builtin_pool` / `disabled` |
-| `imgbed_folder` | `alice-blog/memes` | `imgbed_ferry` 上传到图床的目标目录 |
-| `imgbed_compress` | `true` | 上传图床时是否自动压缩 |
-| `builtin_meme_pool` | JSON 数组 | 通用内置表情包池（支持在 WebUI 中编辑） |
-| `enable_llm_tools` | `true` | 是否向大模型注册博客工具 |
-| `enable_growth_tools` | `true` | 是否允许 AI 自主增删改自定义页面、模块与站点设置 |
+## 发布与推送
 
----
+文章可按关键词、分类和发布状态筛选。编辑器支持草稿、预览、Ctrl / Cmd + S 保存及离开提醒。两人同时修改时，旧版本提交会收到冲突提示。先备份编辑框中的文字，读取最新版本再合并。遇到超时先在列表核对结果，重复提交相同内容时复用原请求标识。
 
-## 🤖 AI 工具清单（共 15 个）
-
-| 工具名 | 用途 |
+| 场景 | 推送范围 |
 | --- | --- |
-| `blog_group_recap` | 回顾最近群聊消息记录与群友分享的图片清单（含 `image_id` 与上下文） |
-| `blog_upload_group_image` | 通过 `imgbed_ferry` 受控通道将精选群聊图片上传图床，返回画廊大图注 Markdown |
-| `blog_broadcast_post` | 将指定已发布文章（带封面与直达链接）主动推送广播到群聊 |
-| `blog_publish` | 发布新文章（支持标题、正文、分类、标签、摘要、封面、心情、天气与自动推群） |
-| `blog_list` | 查看最近文章列表（写作前防重必备） |
-| `blog_search` | 全文关键词检索历史文章（支持中文子串） |
-| `blog_read` | 读取指定 `slug` 文章的完整正文 |
-| `blog_update` | 局部或全量更新已发布文章 |
-| `blog_delete` | 删除指定 `slug` 文章 |
-| `blog_stats` | 获取文章数、总字数、阅读量、未读评论、分类分布等全站统计 |
-| `blog_pick_meme` | 双模式挑选并上传表情包，返回可直接插入正文的 `![表情:说明](url#meme)` |
-| `blog_comments_unread` | 获取访客留下的未回复新评论 |
-| `blog_comment_reply` | 以博主本尊身份回复指定评论 |
-| `blog_manage_page` | 成长工具：创建 / 更新 / 删除 / 列出自定义页面（`/p/:slug`） |
-| `blog_manage_widget` | 成长工具：创建 / 更新 / 删除 / 列出侧边栏或首页顶部模块 |
-| `blog_update_setting` | 成长工具：实时修改公告、简介、主题色相、歌单 ID、自定义 CSS |
+| 保存草稿或修改已公开的文章 | 不触发自动推送 |
+| 本插件新建公开文章或将草稿公开 | `auto_push_on_publish` 开启时，发送到 `notify_groups` 中的群 |
+| 从群聊发文，或给出 `target_group` | `push_to_group` 开启且该群在 `optional_notify_groups` 内时，额外发送到该群。关闭此参数仍保留全量名单 |
+| 面板推送、`/blog push <slug>` | 手动发送到 `notify_groups`。草稿不可推送 |
+| `blog_broadcast_post` | 不填 `target_groups` 使用全量名单。显式指定时仅发送到给出的群，不受自动推送名单限制。调用前核对授权和收件群 |
+| 概览里的补发 | 只选择该链接在本地记录中失败的目标。超时可能已经送达，补发前先核对 |
 
----
+名单用逗号分隔。多平台环境建议填写完整的 `平台实例:GroupMessage:群号`，避免同号群混淆。`push_show_details` 控制是否附加标题、分类和摘要。通知以文章链接和目标会话为单位去重，结果存于 `deliveries.db`，定期清理超过 30 天的记录。手动发送有约 30 秒防连点保护。平台接收成功不等于群成员已读。博客原生后台或其他客户端直接写入 D1 时不会触发此插件的推送。
 
-## 💬 快捷聊天指令
+## 现场配置
 
-- `/blog stats` — 查看博客运行统计、分类分布与近 24h 群聊采集状态
-- `/blog list` — 查看最近发布的 8 篇文章
-- `/blog comments` — 查看未回复的访客留言
-- `/blog sync` — 立即同步 Bangumi 追番数据
-- `/blog meme <关键词>` — 测试双模式表情包挑选与图床上传
-- `/blog recap` — 查看近 24h 采集的群聊消息数与群聊图片数
-- `/blog push <slug>` — 将指定文章立即推送到目标群聊
+| 选项 | 行为 |
+| --- | --- |
+| `default_category`、`allowed_categories` | AI 未指定分类时使用默认值。`allow_ai_create_category` 开启才会将合法的新分类加入配置，可用名称最长 12 个字符 |
+| `enable_llm_tools`、`enable_growth_tools` | 前者控制全部 19 个 AI 工具，后者单独控制页面、挂件、轮播图和站点设置 |
+| `banner_edit_admin_only` | 默认开启，只有 AstrBot 管理员发起的对话可以修改轮播图。关闭后允许其他可使用成长工具的会话修改。查看列表仍需两个工具开关开启 |
+| `enable_group_recap`、`recap_groups` | 控制新消息采集。名单留空表示全部群。按实际授权配置，关闭采集不会立即清空存量缓存 |
+| `recap_retention_days`、`recap_default_messages` | 默认留存 3 天，每 6 小时清理一次。AI 回顾默认读取最近 300 条，查询窗口最长 168 小时 |
+| `enable_image_vision`、`vision_provider_id` | 自动识图与模型选择。图片可能交给所选模型处理。自动识图关闭后仍可通过识图工具按需查看 |
+| `vision_queue_size` | 默认 32，范围 4 至 256，修改后重载生效。两个后台任务复用识图结果，队列满时保留原图供后续查看 |
+| `meme_mode`、`builtin_meme_pool` | `auto` 优先使用 Magpie 和 Ferry，失败后查本地表情池。也可选 `magpie_ferry`、`builtin_pool` 或 `disabled` |
+| `group_image_folder`、`imgbed_folder`、`imgbed_compress` | 群图与表情的图床目录及压缩选项。上传需安装 `astrbot_plugin_imgbed_ferry` 并允许本插件作为资源来源 |
 
----
+群图、文本、识图描述及上传链接缓存在插件数据目录。AI 回顾、查图和群图上传同时匹配群号与来源会话。上传到图床的资源由图床独立保管，清理本地缓存不会删除图床内容。管理面板可跨群查看，限可信管理员使用。完整配置见 [配置定义](./_conf_schema.json)。
 
-## ⏰ 内置 8 套发文节奏模板（Cron Jobs）
+## 19 个 AI 工具
 
-在插件 WebUI **「⏰ 发文节奏模板」** 标签页中可直接一键复制 Cron 与完整提示词：
+| 用途 | 工具 |
+| --- | --- |
+| 查看与统计 | `blog_list`、`blog_search`、`blog_read`、`blog_stats` |
+| 管理文章 | `blog_publish`、`blog_update`、`blog_delete` |
+| 群聊和配图 | `blog_group_recap`、`blog_inspect_group_image`、`blog_upload_group_image`、`blog_upload_web_image`、`blog_pick_meme` |
+| 手动广播 | `blog_broadcast_post` |
+| 留言互动 | `blog_comments_unread`、`blog_comment_reply` |
+| 页面与外观 | `blog_manage_page`、`blog_manage_widget`、`blog_manage_banner`、`blog_update_setting` |
 
-1. **每日群聊图文回顾手账 + 自动推群**（`30 22 * * *`，主力推荐）
-2. **午后茶会小随笔**（`30 14 * * *`，轻快短随笔）
-3. **深夜茶会碎碎念 & 晚安电台**（`30 23 * * *`）
-4. **定时巡查并回复访客评论**（`0 12,20 * * *`）
-5. **每周光美 / 特摄 / ACG 深度杂谈**（`0 19 * * 5`，周五晚）
-6. **周末游戏随笔 & 抽卡 / 联机实录**（`0 20 * * 6`，周六晚）
-7. **每周博客自主成长与装扮日**（`0 15 * * 0`，周日下午）
-8. **月末茶会记忆盘点 & 精选合集**（`0 21 28 * *`，每月 28 日）
+聊天指令包括 `/blog stats`、`/blog list`、`/blog comments`、`/blog recap`、`/blog sync`、`/blog meme <关键词>` 和 `/blog push <slug>`。同步、上传和推送会对外产生影响。面板内的模板可按需复制，不会自动建立计划任务。AI 使用说明见 [alice-blog 技能](./skills/alice-blog/SKILL.md)。
 
----
+## 本地验证和扩展
 
-## 🔗 相关项目
+在博客目录用 Node 24 执行 `npm ci`、`npm run build` 和 `node tests/fixture.mjs --serve`。另开终端，在已安装 AstrBot 及本插件依赖的环境里执行以下命令。请将插件目录命名为 `astrbot_plugin_alice_blog`。
 
-- 配套博客引擎：[alice-teaparty/alice-blog](https://github.com/alice-teaparty/alice-blog)
-- 表情包语义检索插件：[Whereis-Alice/astrbot_plugin_meme_magpie](https://github.com/Whereis-Alice/astrbot_plugin_meme_magpie)
-- 图床上传中转插件：[Whereis-Alice/astrbot_plugin_imgbed_ferry](https://github.com/Whereis-Alice/astrbot_plugin_imgbed_ferry)
+```sh
+python tests/test_workflow.py -v
+python tests/fixture.py
+```
+
+测试使用临时 SQLite 数据、合成群聊与模拟发送器。博客监听 `127.0.0.1:41783`，面板监听 `127.0.0.1:41784`。前述命令中的第二条会持续运行面板。在已安装 Python Playwright 和 Chromium 的环境另开终端，运行 `python tests/browser_carousel.py` 验证轮播、面板切色、草稿和并发冲突。测试桥接和上传均为本机模拟，两个测试服务只供本地使用。
+
+新增博客能力时先在 `blog_client.py` 封装接口，再通过 `plugin_api.py` 和 `main.py` 暴露给管理面板和 AI。写入流程共用 `save_post`，发送记录由 `delivery.py` 维护。媒体读取、群聊存档与表情分别在 `media.py`、`group_archive.py`、`meme_service.py`。轮播的对话工具与图片处理在 `banners.py`，编辑器、配色和镜中演出的静态资源与博客后台共用同一套代码，发布时保持两端一致。面板自带本地字体与 OFL 许可，见 `pages/dashboard/OFL-*.txt`。

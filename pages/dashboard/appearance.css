@@ -1,0 +1,47 @@
+[data-appearance]{position:relative;display:inline-flex;align-items:center;gap:6px;flex:none}
+[data-appearance] button{font:14px/1.45 system-ui,"Microsoft YaHei",sans-serif;background:var(--card);color:var(--text);border:1px solid var(--border);border-radius:11px;cursor:pointer;padding:7px 10px}
+[data-appearance]>button{width:36px;height:36px;display:grid;place-content:center}
+[data-appearance] button:is(:hover,[aria-pressed=true],[aria-expanded=true]){color:var(--primary);border-color:var(--primary)}
+[data-appearance] button:focus-visible{outline:2px solid var(--primary);outline-offset:3px}
+#desk-colors{position:absolute;z-index:10;top:calc(100% + 9px);width:min(268px,92vw);border-radius:18px;padding:17px;background:var(--card);border:1px solid var(--border);box-shadow:var(--shadow,0 10px 36px #15091050)}
+#desk-colors[hidden]{display:none}
+#desk-colors label,.desk-dots,.desk-choices{display:flex;align-items:center;justify-content:space-between;gap:8px;color:var(--text);font-size:14px;margin:0}
+#desk-colors output{color:var(--primary);font-variant-numeric:tabular-nums}
+#desk-colors input{width:100%;cursor:pointer;appearance:none;padding:0;border:0;margin:14px 0 18px;display:block;height:8px;accent-color:var(--primary);border-radius:9px;background:linear-gradient(90deg,#cf4565,#ebbf69,#8ed368,#3ccaaf,#37b1e4,#7c6bd4,#cf4565)}
+.desk-dots{padding:0 4px 17px}
+.desk-dots button{padding:0;width:27px;height:27px;border-radius:50%;background:oklch(.66 .16 var(--dot));border:3px solid var(--card)!important}
+.desk-dots button[aria-pressed=true]{box-shadow:0 0 0 2px var(--primary)}
+.desk-choices{border-top:1px solid var(--border);padding-top:14px}
+.desk-choices button{font-size:13px;flex:auto}
+html.light{
+  color-scheme:light;
+  --primary:oklch(.51 .15 var(--desk-hue));--primary-2:oklch(.53 .14 calc(var(--desk-hue) + 28));
+  --primary-soft:oklch(.62 .17 var(--desk-hue)/.11);
+  --bg:oklch(.966 .012 var(--desk-hue));--card:oklch(.998 .003 var(--desk-hue));--card2:oklch(.974 .012 var(--desk-hue));--card-2:var(--card2);
+  --border:oklch(.865 .028 var(--desk-hue));--text:oklch(.24 .02 var(--desk-hue));--muted:oklch(.465 .026 var(--desk-hue));
+  --danger:#ac2441;--rule:var(--border);--red:var(--primary);
+  --shadow:0 5px 20px -6px oklch(.3 .06 var(--desk-hue)/.14)
+}
+html.light body{background:radial-gradient(ellipse at top,var(--primary-soft),transparent 810px),var(--bg)}
+html.light body::before{display:none}
+html.light :is(.card,.grid,.ab-card,.ab-stats,.ab-tabs,.tabs){box-shadow:var(--shadow);border-color:var(--border)}
+html.light :is(.tab.active,.ab-tab.active){background:var(--primary-soft);color:var(--primary);box-shadow:none;border-radius:10px}
+html.light :is(.cg .cg-primary,.ab-btn-primary,.btn-primary){background:var(--primary);color:#fff;border-color:transparent}
+html.light :is(.cg .cg-primary,.ab-btn-primary,.btn-primary):enabled:hover{background:var(--primary-2);color:#fff}
+html.light :is(.ab-header h1,.topbar h1){color:var(--primary)}
+html.light .ab-bar-fill{background:linear-gradient(90deg,var(--primary),var(--primary-2))}
+html.light :is(.ab-card,.card,.ab-main,.panel,.grid,.ab-tabs,.tabs){--title:"PingFang SC","Microsoft YaHei",system-ui,sans-serif}
+html.light :is(.tab,.ab-tab,.ab-card h3,.card h3,.stat b,.ab-stat b){font-weight:600}
+html.dark.desk-custom{
+  --primary:oklch(.81 .115 var(--desk-hue));--primary-2:oklch(.62 .15 var(--desk-hue));
+  --primary-soft:oklch(.67 .14 var(--desk-hue)/.15);--rule:oklch(.47 .065 var(--desk-hue));
+  --border:oklch(.36 .052 var(--desk-hue));--bg:oklch(.155 .024 var(--desk-hue));
+  --card:oklch(.215 .032 var(--desk-hue));--card2:oklch(.18 .026 var(--desk-hue));--card-2:var(--card2);
+  --red:oklch(.43 .12 var(--desk-hue))
+}
+html.dark.desk-custom :is(.btn-primary,.ab-btn-primary,.cg .cg-primary){background:var(--red);border-color:var(--rule)}
+@media(max-width:560px){
+  [data-appearance]{margin-right:auto;gap:4px}
+  .topbar .row h1{flex-basis:100%}
+  [data-appearance]>button{width:34px;height:34px}
+}

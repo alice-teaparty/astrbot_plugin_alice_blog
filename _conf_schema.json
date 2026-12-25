@@ -55,7 +55,7 @@
     "hint": "通用可选方案：内置 22 张爱丽丝全情绪表情包（含旧技能库完整收录与重新配文），也可在插件 WebUI 中可视化增删管理"
   },
   "enable_llm_tools": {
-    "description": "向 AI 注册博客工具",
+    "description": "允许 AI 调用博客工具",
     "type": "bool",
     "default": true,
     "hint": "开启后，爱丽丝在日常聊天和定时任务中可直接调用发文、回看、配图、回复评论和成长模块工具"
@@ -64,7 +64,13 @@
     "description": "允许 AI 自主创建/修改自定义页面与模块",
     "type": "bool",
     "default": true,
-    "hint": "开启后，爱丽丝可以自由给博客增加自定义页面 (/p/:slug)、侧边栏挂件、调整公告和主题色"
+    "hint": "开启后，爱丽丝可以自由给博客增加自定义页面 (/p/:slug)、侧边栏挂件、调整公告、主题色和首页轮播图"
+  },
+  "banner_edit_admin_only": {
+    "description": "仅允许 AstrBot 管理员通过 AI 修改轮播图",
+    "type": "bool",
+    "default": true,
+    "hint": "默认仅管理员发起的对话可让爱丽丝增删、替换、排序或恢复轮播。查看列表不受此项限制。关闭后按 AI 总开关及成长工具开关执行。"
   },
   "enable_group_recap": {
     "description": "开启群聊消息与图片记忆采集",
@@ -96,11 +102,17 @@
     "default": "alice-blog/recap",
     "hint": "通过 imgbed_ferry 上传精选群聊截图时的目标目录"
   },
+  "vision_queue_size": {
+    "description": "群图识别等待队列上限",
+    "type": "int",
+    "default": 32,
+    "hint": "可设置 4 到 256。队列满时保留图片，稍后仍可按需识别。修改后重载插件。"
+  },
   "enable_image_vision": {
     "description": "开启群聊图片视觉简述（防配错图）",
     "type": "bool",
     "default": true,
-    "hint": "开启后，采集群聊图片时会在后台用视觉模型生成一句话画面描述并缓存，写博客选图时绝不张冠李戴"
+    "hint": "开启后，采集群聊图片时会在后台用视觉模型生成一句话画面描述并缓存，写博客选图时可按描述选图"
   },
   "vision_provider_id": {
     "description": "视觉简述专用模型提供商（留空=默认模型）",
