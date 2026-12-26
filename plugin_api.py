@@ -7,14 +7,15 @@ import json
 import sqlite3
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
 
 from astrbot.api import logger
 from quart import jsonify, request, send_file
 
 from .banners import upload_banner
 from .blog_client import BlogAPIError
+from .delivery import InvalidPush
 from .media import read_limited
+from .meme_match import usable_url
 
 PLUGIN_NAME = "astrbot_plugin_alice_blog"
 
@@ -55,7 +56,7 @@ CRON_TEMPLATES = [
         "prompt": (
             "下午茶时间到啦！请用爱丽丝悠闲喝红茶的口吻写一篇轻快的午后小随笔（350~650 字）：\n"
             "1. 先调用 blog_list(limit=4) 防重，可顺便用 blog_group_recap(hours=8, max_messages=30) 瞄一眼上午群里有没有好玩的话题。\n"
-            "2. 调用 1 次 blog_pick_meme 配一张悠闲/喝茶/可爱表情包。\n"
+            "2. 根据今天的具体情节选一种心情或动作调用 blog_pick_meme，避免每次都搜喝茶。\n"
             "3. 用 2 个轻松的小节写下今天的小观察或甜点茶水心情，调用 blog_publish 发布到「日常日记」（不一定要推群，可按你心情决定 push_to_group）。"
         ),
     },
@@ -93,7 +94,7 @@ CRON_TEMPLATES = [
         "prompt": (
             "周五晚上的 ACG 茶会专栏开张啦！请以光之美少女十年老粉、特摄深度爱好者的视角，写一篇有观点、有笑点、有热爱的专栏文章（800~1500 字）：\n"
             "1. 先调用 blog_list(limit=8, category='ACG杂谈') 确认最近聊过哪些作品和梗，选一个全新切入点（如经典名场面、变身演出美学、反派魅力、近期追番感受）。\n"
-            "2. 调用 2 次 blog_pick_meme 分别配一张「兴奋安利」和「吐槽/震撼」的表情包。\n"
+            "2. 按段落的实际反应分别调用 blog_pick_meme，安利时可选兴奋，遇到意外转折可选惊讶。\n"
             "3. 分 3 个 `## 小节` 展开，结尾向茶会访客抛一个互动问题引导大家在评论区讨论。\n"
             "4. 调用 blog_publish 发布到「ACG杂谈」并推送到群聊！"
         ),
@@ -108,7 +109,7 @@ CRON_TEMPLATES = [
             "周六晚上是游戏随笔时间！请回顾本周群里的游戏趣事，写一篇生动有趣的游戏手账（700~1300 字）：\n"
             "1. 先调用 blog_list(limit=5, category='游戏随笔') 防重。\n"
             "2. 调用 blog_group_recap(hours=72, max_messages=100) 找找这几天群友聊过的游戏、抽卡惨案、通关截图或模组分享；如果有相关群聊图片，挑 1~2 张调用 blog_upload_group_image 上传并配俏皮图注。\n"
-            "3. 再调 1~2 次 blog_pick_meme 配上破防/欧皇/得意表情包。\n"
+            "3. 用 blog_pick_meme 表现本次游戏里的具体反应，例如失手时的委屈或通关时的得意。\n"
             "4. 调用 blog_publish 发布到「游戏随笔」分类并推群。"
         ),
     },
@@ -262,6 +263,8 @@ class AliceBlogWebAPI:
         return jsonify({"status": "error", "message": msg}), code
 
     def _request_error(self, exc: Exception):
+        if isinstance(exc, InvalidPush):
+            return self._err(str(exc))
         if isinstance(exc, BlogAPIError):
             return self._err(str(exc), exc.status if 400 <= exc.status <= 599 else 502)
         if isinstance(exc, (ValueError, TypeError, KeyError, AttributeError)):
@@ -574,13 +577,6 @@ class AliceBlogWebAPI:
                     config.pop(key, None)
                 config.update(previous)
 
-    @staticmethod
-    def _image_url(value: Any) -> bool:
-        if not isinstance(value, str):
-            return False
-        parsed = urlsplit(value.strip())
-        return parsed.scheme in ("http", "https") and bool(parsed.hostname)
-
     async def save_meme_config(self):
         try:
             body = await request.get_json(silent=True)
@@ -605,9 +601,7 @@ class AliceBlogWebAPI:
                 if not isinstance(pool, list):
                     return self._err("表情池必须是 JSON 数组。")
                 for i, item in enumerate(pool, 1):
-                    if not isinstance(item, dict) or not self._image_url(
-                        item.get("url")
-                    ):
+                    if not isinstance(item, dict) or not usable_url(item.get("url")):
                         return self._err(
                             f"第 {i} 项需要有效的 HTTP 或 HTTPS 图片地址。"
                         )
@@ -635,16 +629,27 @@ class AliceBlogWebAPI:
     async def test_meme(self):
         try:
             body = await request.get_json(silent=True) or {}
-            query = str(body.get("query", "")).strip() or "喝茶"
-            caption = str(body.get("caption", "")).strip()
+            if not isinstance(body, dict):
+                return self._err("需要对象格式的检索条件。")
+            query = str(body.get("query", "")).strip()
+            emotion = str(body.get("emotion", "")).strip()
+            character = str(body.get("character", "")).strip()
             source = str(body.get("source", "builtin")).strip().lower()
+            if not query and not emotion:
+                return self._err("请提供画面关键词或情绪。")
+            if source not in ("magpie", "builtin"):
+                return self._err("请选择神偷或通用表情池。")
             if source == "magpie":
                 res = await self.plugin.meme_service.search_magpie_preview(
-                    query, limit=6
+                    query, limit=6, emotion=emotion, character=character
                 )
                 return self._ok({"source": "magpie", **res})
-            res = self.plugin.meme_service._pick_via_builtin_pool(
-                query, caption=caption
+            res = await asyncio.to_thread(
+                self.plugin.meme_service.preview_builtin,
+                query,
+                caption=str(body.get("caption", "")).strip(),
+                emotion=emotion,
+                character=character,
             )
             return self._ok({"source": "builtin", **res})
         except REQUEST_ERRORS as exc:
@@ -675,7 +680,7 @@ class AliceBlogWebAPI:
         try:
             body = await request.get_json(silent=True) or {}
             url = str(body.get("url", "")).strip()
-            if not self._image_url(url):
+            if not usable_url(url):
                 return self._err("请填写有效的 HTTP 或 HTTPS 图片地址。")
             name = str(body.get("name", "")).strip() or "收藏表情"
             emotion = str(body.get("emotion", "")).strip() or "日常"
@@ -904,4 +909,17 @@ class AliceBlogWebAPI:
             return self._request_error(exc)
 
     async def get_templates(self):
-        return self._ok({"templates": CRON_TEMPLATES})
+        hints = (
+            "\n配图提示：根据该段的具体动作和情绪分别调用 blog_pick_meme，核对画面描述和图中文字。"
+            "正文原样使用本次返回的 Markdown，不重复封面或旧文链接。找不到合适的图时保留文字即可。"
+        )
+        return self._ok(
+            {
+                "templates": [
+                    {**entry, "prompt": entry["prompt"] + hints}
+                    if "blog_pick_meme" in entry["prompt"]
+                    else entry
+                    for entry in CRON_TEMPLATES
+                ]
+            }
+        )

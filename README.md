@@ -1,4 +1,4 @@
-# 爱丽丝博客管家 · 2.0.0
+# 爱丽丝博客管家 · 2.0.1
 
 ![月夜茶会](./pages/dashboard/midnight.webp)
 
@@ -38,12 +38,24 @@
 | --- | --- |
 | 保存草稿或修改已公开的文章 | 不触发自动推送 |
 | 本插件新建公开文章或将草稿公开 | `auto_push_on_publish` 开启时，发送到 `notify_groups` 中的群 |
-| 从群聊发文，或给出 `target_group` | `push_to_group` 开启且该群在 `optional_notify_groups` 内时，额外发送到该群。关闭此参数仍保留全量名单 |
+| 明确指定一个收件群 | 无论自动推送开关是否开启，在 `blog_publish` 中同时传 `push_to_group=true` 和 `target_group="123456"`（替换为实际群号）。面板可填写「额外通知群」。目标不受可选名单限制，与必推群去重 |
+| 不指定收件群 | 开启自动推送且 `push_to_group=true` 时仅额外通知可选名单 `optional_notify_groups` 中的当前群。设为 `false` 仍保留必推名单 |
 | 面板推送、`/blog push <slug>` | 手动发送到 `notify_groups`。草稿不可推送 |
 | `blog_broadcast_post` | 不填 `target_groups` 使用全量名单。显式指定时仅发送到给出的群，不受自动推送名单限制。调用前核对授权和收件群 |
 | 概览里的补发 | 只选择该链接在本地记录中失败的目标。超时可能已经送达，补发前先核对 |
 
 名单用逗号分隔。多平台环境建议填写完整的 `平台实例:GroupMessage:群号`，避免同号群混淆。`push_show_details` 控制是否附加标题、分类和摘要。通知以文章链接和目标会话为单位去重，结果存于 `deliveries.db`，定期清理超过 30 天的记录。手动发送有约 30 秒防连点保护。平台接收成功不等于群成员已读。博客原生后台或其他客户端直接写入 D1 时不会触发此插件的推送。
+
+指定群的投递结果会单独显示。群号、推送开关和开场白在插件本地处理，不写入博客。重复提交相同稿件不会再次通知已成功的群。若同一群号对应多个平台，请用完整群会话标识。
+
+## 让封面和正文各自配图
+
+用 `blog_pick_meme(query="歪头不解", emotion="疑惑")` 说明这一段的动作和情绪。需要固定角色时再填 `character`。工具返回画面描述、图中文字、封面直链和正文贴纸 Markdown。对照描述决定是否采用。每处重新选图，正文保留 `#meme`。未命中时可以简化描述，或让这一段保持纯文字。
+
+- 神偷负责搜索和导出。插件通过 `get_meme_integration_api()` 调用 `search_meme_candidates`，在当前会话中只请求公开资源。每次最多匹配 24 张，最多查 3 次。兼容直接暴露搜索和导出方法的版本。`emoji_1` 等编号仅在当前搜索有效。
+- 选图时先核对角色、动作与情绪，再在匹配的图片中轮换。`export_meme_asset` 导出的图片必须与搜索结果的 SHA-256 和公开范围一致。图床摆渡通过 `upload_asset` 决定上传或复用并执行权限和配额检查。工具调用结束后释放资源句柄。无需把神偷的本机路径或原始图片交给模型。
+- 同一轮工具调用会避开已选封面和贴纸。跨文章、重载后按图片内容和链接检查最近 7 天内的 18 次成功取图，优先未用图。候选少时优先复用最早的一张，24 小时内避免连续选同一张。即使稿件未发布，成功取图也会占用一次轮换记录。手动粘贴的旧链接不会自动改写。
+- 管理面板「表情图库」可以按画面、情绪、角色试搜。试搜只看神偷的公开描述或预览通用池，既不上传，也不计入轮换。旧版按临时编号保存的映射会原样保留并隔离。清除已核验记录只影响本地展示，图床文件、旧记录和轮换记录仍会保留。
 
 ## 现场配置
 
@@ -57,7 +69,7 @@
 | `enable_image_vision`、`vision_provider_id` | 自动识图与模型选择。图片可能交给所选模型处理。自动识图关闭后仍可通过识图工具按需查看 |
 | `vision_queue_size` | 默认 32，范围 4 至 256，修改后重载生效。两个后台任务复用识图结果，队列满时保留原图供后续查看 |
 | `meme_mode`、`builtin_meme_pool` | `auto` 优先使用 Magpie 和 Ferry，失败后查本地表情池。也可选 `magpie_ferry`、`builtin_pool` 或 `disabled` |
-| `group_image_folder`、`imgbed_folder`、`imgbed_compress` | 群图与表情的图床目录及压缩选项。上传需安装 `astrbot_plugin_imgbed_ferry` 并允许本插件作为资源来源 |
+| `group_image_folder`、`imgbed_folder`、`imgbed_compress` | 群图与表情的图床目录及压缩选项。图床摆渡须允许神偷作为表情资源来源。群图和轮播上传另需允许博客插件作为来源 |
 
 群图、文本、识图描述及上传链接缓存在插件数据目录。AI 回顾、查图和群图上传同时匹配群号与来源会话。上传到图床的资源由图床独立保管，清理本地缓存不会删除图床内容。管理面板可跨群查看，限可信管理员使用。完整配置见 [配置定义](./_conf_schema.json)。
 
@@ -80,9 +92,10 @@
 
 ```sh
 python tests/test_workflow.py -v
+python tests/test_memes.py -v
 python tests/fixture.py
 ```
 
-测试使用临时 SQLite 数据、合成群聊与模拟发送器。博客监听 `127.0.0.1:41783`，面板监听 `127.0.0.1:41784`。前述命令中的第二条会持续运行面板。在已安装 Python Playwright 和 Chromium 的环境另开终端，运行 `python tests/browser_carousel.py` 验证轮播、面板切色、草稿和并发冲突。测试桥接和上传均为本机模拟，两个测试服务只供本地使用。
+测试使用临时 SQLite 数据、合成群聊与模拟发送器。博客监听 `127.0.0.1:41783`，面板监听 `127.0.0.1:41784`。第三条命令会持续运行面板。另开终端，使用 Python Playwright 和 Chromium 运行 `python tests/browser_carousel.py` 验证轮播、面板切色、表情试搜、指定群、草稿和并发冲突。测试桥接和上传均为本机模拟，两个测试服务只供本地使用。`meme_match.py` 负责画面和情绪匹配，`meme_service.py` 负责插件接口和本地轮换。
 
 新增博客能力时先在 `blog_client.py` 封装接口，再通过 `plugin_api.py` 和 `main.py` 暴露给管理面板和 AI。写入流程共用 `save_post`，发送记录由 `delivery.py` 维护。媒体读取、群聊存档与表情分别在 `media.py`、`group_archive.py`、`meme_service.py`。轮播的对话工具与图片处理在 `banners.py`，编辑器、配色和镜中演出的静态资源与博客后台共用同一套代码，发布时保持两端一致。面板自带本地字体与 OFL 许可，见 `pages/dashboard/OFL-*.txt`。

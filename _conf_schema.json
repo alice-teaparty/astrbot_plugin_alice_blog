@@ -34,7 +34,7 @@
     "type": "string",
     "default": "auto",
     "options": ["auto", "magpie_ferry", "builtin_pool", "disabled"],
-    "hint": "auto=优先联动 meme_magpie+imgbed_ferry 失败自动回退通用池；magpie_ferry=仅联动外部插件；builtin_pool=仅使用通用内置表情池；disabled=关闭表情包工具"
+    "hint": "auto 优先用神偷搜索公开图、由图床摆渡确认链接，未命中再找匹配的通用池图片。magpie_ferry 仅联动两个插件，builtin_pool 仅用通用池，disabled 关闭配图。每轮避开已选图，跨文章优先换图。"
   },
   "imgbed_folder": {
     "description": "图床上传目录（Magpie+Ferry 模式）",
@@ -82,7 +82,7 @@
     "description": "采集群聊白名单（逗号分隔，留空表示全部群）",
     "type": "string",
     "default": "",
-    "hint": "填写 QQ 群号（如 1091576468,932436510）或完整 unified_msg_origin；留空则自动记录机器人所在的所有群"
+    "hint": "填写 QQ 群号（如 123456,234567）或完整 unified_msg_origin，留空则自动记录机器人所在的所有群"
   },
   "recap_retention_days": {
     "description": "群聊图文缓存保留天数",
@@ -122,10 +122,10 @@
     "hint": "可在 AstrBot 中选择一个便宜快速的视觉模型（如 Flash/Lite）专门看群图；留空则自动使用当前默认聊天模型"
   },
   "auto_push_on_publish": {
-    "description": "发布文章后自动推送博客链接到群聊",
+    "description": "发文后按名单自动推送",
     "type": "bool",
     "default": true,
-    "hint": "开启后，爱丽丝每发完一篇新文章，会按下方两份独立名单规则自动推送带封面和直达链接的播报"
+    "hint": "只控制名单自动推送。关闭后仍可通过 blog_publish 指定单个群，或在面板填写额外通知群。相同群只通知一次。"
   },
   "push_show_details": {
     "description": "群聊推送时附带完整标题、分类与摘要",
@@ -143,6 +143,6 @@
     "description": "可选当前群推送名单（逗号分隔）",
     "type": "string",
     "default": "",
-    "hint": "【名单二：仅推当前群】爱丽丝在名单内某个群写文章（或定时任务指定该群）且开启推送时，仅推送到那一个群，不会推送到名单里的其他群"
+    "hint": "开启自动推送且 push_to_group=true 时，留空 target_group 才按此名单推回当前群。手动指定单个目标独立生效，不要求在此名单内。"
   }
 }

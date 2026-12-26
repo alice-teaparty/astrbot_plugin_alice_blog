@@ -89,6 +89,12 @@ body {
 
 /* 表单与按钮 */
 .ab-row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+#m-test-form input { flex: 1 1 148px; min-width: min(100%, 136px); }
+#m-test-out, .ab-meme-card { overflow-wrap: anywhere; }
+@media (max-width: 560px) {
+  #m-test-form select, #m-test-form button { flex: 1 1 100%; }
+  #m-test-form input { flex-basis: 100%; }
+}
 .ab-col { flex: 1; min-width: 210px; }
 .ab-btn {
   display: inline-flex; align-items: center; gap: 6px; padding: 7px 14px; border-radius: var(--radius);

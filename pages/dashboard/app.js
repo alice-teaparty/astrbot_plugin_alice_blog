@@ -42,7 +42,7 @@
   function summarize(r) {
     if (!r) return '';
     if (r.skipped) return r.skipped;
-    return `平台已接收 ${r.sent?.length || 0} 个，失败 ${r.failed?.length || 0} 个，防重跳过 ${r.unchanged?.length || 0} 个。`;
+    return `平台已接收 ${r.sent?.length || 0} 个，失败 ${r.failed?.length || 0} 个，防重跳过 ${r.unchanged?.length || 0} 个。` + (r.target_note || '');
   }
   function report(e) { if(e?.name==='AbortError')return; toast(e?.message || '操作失败，请检查连接后重试。', true); }
   async function mayLeave() {
@@ -321,7 +321,7 @@
             <span class="ab-badge">模式：${esc(m.mode)}</span>
             <span class="ab-badge ${m.magpie_available ? "ok" : "warn"}">meme_magpie：${m.magpie_available ? "在线" : "未检测"}</span>
             <span class="ab-badge ${m.ferry_available ? "ok" : "warn"}">imgbed_ferry：${m.ferry_available ? "在线" : "未检测"}</span>
-            <span class="ab-badge">通用池：${m.builtin_pool_count ?? 0} 张 · 上云缓存：${m.cloud_cache_count ?? 0} 张</span>
+            <span class="ab-badge">通用池：${m.builtin_pool_count ?? 0} 张 · 已核验：${m.cloud_cache_count ?? 0} 张</span>
           </div>
         </div>
         <div class="ab-card">
@@ -342,7 +342,7 @@
           </div>
           <div class="ab-row" style="margin-top:12px">
             <label style="display:flex;align-items:center;gap:6px;font-size:.85rem"><input id="rc-enable" type="checkbox" ${pc.enable_group_recap !== false ? "checked" : ""} /> 开启群聊图文记忆</label>
-            <label style="display:flex;align-items:center;gap:6px;font-size:.85rem"><input id="rc-autopush" type="checkbox" ${pc.auto_push_on_publish !== false ? "checked" : ""} /> 发文后自动推群</label>
+            <label style="display:flex;align-items:center;gap:6px;font-size:.85rem"><input id="rc-autopush" type="checkbox" ${pc.auto_push_on_publish !== false ? "checked" : ""} /> 按名单自动推送（不影响指定群）</label>
           <label style="display:flex;align-items:center;gap:6px;font-size:.85rem"><input id="rc-push-details" type="checkbox" ${pc.push_show_details ? "checked" : ""} /> 推群附带标题/分类/摘要</label>
             <button id="rc-save" class="ab-btn ab-btn-primary">保存联动配置</button>
           </div>
@@ -432,7 +432,8 @@
         <div class="ab-row" style="margin-top:10px">
           <div class="ab-col">
             <label class="ab-label">可选当前群推送名单（仅推当前写文章的群）</label>
-            <input id="rc-opt-notify" class="ab-input" value="${esc(pc.optional_notify_groups || "")}" placeholder="留空则不额外推送" />
+            <input id="rc-opt-notify" class="ab-input" value="${esc(pc.optional_notify_groups || "")}" placeholder="留空则不自动推回当前群" />
+            <div class="ab-hint">手动指定群独立于自动推送开关和名单。同一群只发一次。</div>
           </div>
           <div class="ab-col" style="max-width:220px">
             <label class="ab-label">群聊回顾默认读取条数</label>
@@ -441,7 +442,7 @@
         </div>
         <div class="ab-row" style="margin-top:12px">
           <label style="display:flex;align-items:center;gap:6px;font-size:.85rem"><input id="rc-enable" type="checkbox" ${pc.enable_group_recap !== false ? "checked" : ""} /> 开启群聊图文记忆</label>
-          <label style="display:flex;align-items:center;gap:6px;font-size:.85rem"><input id="rc-autopush" type="checkbox" ${pc.auto_push_on_publish !== false ? "checked" : ""} /> 发文后自动推群</label>
+          <label style="display:flex;align-items:center;gap:6px;font-size:.85rem"><input id="rc-autopush" type="checkbox" ${pc.auto_push_on_publish !== false ? "checked" : ""} /> 按名单自动推送（不影响指定群）</label>
           <label style="display:flex;align-items:center;gap:6px;font-size:.85rem"><input id="rc-push-details" type="checkbox" ${pc.push_show_details ? "checked" : ""} /> 推群附带标题/分类/摘要</label>
           <button id="rc-save" class="ab-btn ab-btn-primary">保存联动配置</button>
         </div>
@@ -546,6 +547,11 @@
             <div id="pe-preview" class="ab-preview"><span style="color:var(--muted)">实时预览区…</span></div>
           </div>
           <div class="ab-row" style="margin-top:12px">
+            <label id="pe-delivery" class="ab-col" hidden>额外通知群（仅本次发布）
+              <input id="pe-target" class="ab-input" autocomplete="off" placeholder="选填单个群号或完整群会话标识" />
+            </label>
+          </div>
+          <div class="ab-row" style="margin-top:12px">
             <button id="pe-save" class="ab-btn ab-btn-primary">发布文章</button>
             <button id="pe-draft" class="ab-btn">保存草稿</button>
             <button id="pe-cancel" class="ab-btn">取消编辑</button>
@@ -614,8 +620,8 @@
       const mdData = await apiGet("memes/status");
       const allItems = [
         ...(mdData.pool || []).map((x) => ({ url: x.url, name: x.name || "表情", caption: x.caption || x.name || "表情" })),
-        ...(mdData.cloud_cache || []).map((x) => ({ url: x.url, name: x.character || x.emotion || x.emoji_id, caption: x.caption || x.emotion || "表情" })),
-      ];
+        ...(mdData.cloud_cache || []).map((x) => ({ url: x.url, name: x.character || x.emotion || "神偷表情", caption: x.caption || x.emotion || "表情" })),
+      ].filter(it => typeof it.url === 'string' && /^https?:\/\/[^\s<>\\]+$/i.test(it.url));
       if (!allItems.length) return toast("表情库为空，请先到「表情包引擎」添加", true);
       modalTitle.textContent = "点击选择要插入正文的表情包";
       modalBody.innerHTML = `<div class="ab-picker-grid">${allItems.map((it, idx) => `
@@ -629,8 +635,10 @@
       modalBody.querySelectorAll("[data-pick-idx]").forEach((el) => {
         el.onclick = () => {
           const it = allItems[Number(el.dataset.pickIdx)];
-          const mdUrl = it.url.includes("#") ? it.url : `${it.url}#meme`;
-          const snippet = `\n![表情:${it.caption}](${mdUrl})\n`;
+          const mdUrl = it.url.split('#')[0].replaceAll('(', '%28').replaceAll(')', '%29') + '#meme';
+          const caption = String(it.caption).replace(/\s+/g, ' ').replaceAll('[', '【').replaceAll(']', '】')
+            .replaceAll('\\', '／').replaceAll('<', '＜').replaceAll('>', '＞').trim().slice(0, 72);
+          const snippet = `\n![表情:${caption}](${mdUrl})\n`;
           const st = peContent.selectionStart ?? peContent.value.length;
           peContent.value = peContent.value.slice(0, st) + snippet + peContent.value.slice(st);
           dirty=true;syncPreview();
@@ -654,6 +662,8 @@
       el('state').textContent=live?'已发布':p.slug?'草稿':'未保存';
       el('save').textContent=live?'更新文章':p.slug?'发布草稿':'发布文章';
       el('draft').hidden=live;
+      el('delivery').hidden=live;
+      el('target').value='';
       el('note').textContent=!live && settings.auto_push_on_publish && settings.notify_groups ? '首次发布后会推送至必推名单。' : '';
       el('feedback').textContent='';
       fields.forEach(k=>el(k).value=p[k==='cover'?'cover_image':k]||'');
@@ -683,8 +693,12 @@
         if(lastBody!==body) requestId='panel-'+Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-');
         lastBody=body;payload.request_id=requestId;
       }
-      if(!draft && !el('draft').hidden && settings.auto_push_on_publish && settings.notify_groups &&
-        !await openConfirm('发布并推送','确定公开这篇文章并通知必推名单中的群聊吗？'))return;
+      if(!draft && !el('draft').hidden) {
+        const target = el('target').value.trim();
+        const recipients = [settings.auto_push_on_publish && settings.notify_groups && '必推名单中的群聊', target && '指定群 ' + target].filter(Boolean);
+        if(recipients.length && !await openConfirm('发布并推送','确定公开这篇文章并通知' + recipients.join('和') + '吗？'))return;
+        if(target) { payload.push_to_group=true;payload.target_group=target; }
+      }
       saving=true;editor.inert=true;el('feedback').textContent='';
       try {
         const result=await apiPost('posts/save',payload);
@@ -1137,13 +1151,15 @@
     const filteredPool = pool.map((item, idx) => ({ item, idx }));
     contentEl.innerHTML = `
       <div class="ab-card">
-        <h3>表情包引擎 2.0 · 模式与双源联调</h3>
+        <h3>表情图库 · 配图与轮换</h3>
         <div class="ab-row" style="margin-bottom:12px">
           <span class="ab-badge ${st.magpie_available ? "ok" : "warn"}">meme_magpie：${st.magpie_available ? "已就绪" : "未检测到"}</span>
           <span class="ab-badge ${st.ferry_available ? "ok" : "warn"}">imgbed_ferry：${st.ferry_available ? "已就绪" : "未检测到"}</span>
-          <span class="ab-badge">Magpie 上云缓存：${st.cloud_cache_count ?? cloudCache.length} 张</span>
-          <span class="ab-badge">内置防复读队列：近 18 次自动避重</span>
+          <span class="ab-badge">已核验 ${st.cloud_cache_count ?? cloudCache.length} 张</span>
+          <span class="ab-badge" id="m-recent">近 7 天用图 ${st.recent_count ?? 0} / ${st.window ?? 18} 次</span>
+          ${st.legacy_cache_count ? `<span class="ab-badge warn">已隔离 ${st.legacy_cache_count} 条旧编号记录</span>` : ''}
         </div>
+        <p style="color:var(--muted);font-size:.85rem">封面和正文在同一轮写稿中不会选到同一张图。跨文章优先换图，最近记录在插件重载后仍有效。没有合适的图时可以不配图。</p>
         <div class="ab-row">
           <div class="ab-col">
             <label class="ab-label">表情包工作模式</label>
@@ -1161,40 +1177,48 @@
         </div>
         <div class="ab-row" style="margin-top:12px">
           <button id="m-save-mode" class="ab-btn ab-btn-primary">保存模式配置</button>
-          <select id="m-test-src" class="ab-select" style="width:140px;margin-left:auto">
-            <option value="magpie">试搜 Magpie 库</option>
-            <option value="builtin">试搜通用表情池</option>
-          </select>
-          <input id="m-test-q" class="ab-input" style="max-width:200px" placeholder="输入情绪词，如 开心 / 喝茶" />
-          <button id="m-test-btn" class="ab-btn">在线试搜</button>
         </div>
-        <div id="m-test-out" class="hidden" style="margin-top:12px;padding:12px;border-radius:10px;background:var(--card-2)"></div>
+      </div>
+      <div class="ab-card">
+        <h3>试搜配图</h3>
+        <p style="color:var(--muted);font-size:.85rem">只预览匹配结果，不上传图片，也不计入轮换。神偷仅展示公开候选的画面描述，实际选图还会检查当前会话权限。</p>
+        <form id="m-test-form" class="ab-row" style="margin-top:12px">
+          <select id="m-test-src" class="ab-select" style="width:145px" aria-label="试搜来源">
+            <option value="magpie">神偷公开图库</option>
+            <option value="builtin">通用表情池</option>
+          </select>
+          <input id="m-test-q" class="ab-input ab-col" maxlength="160" placeholder="画面，如 歪头不解" aria-label="画面关键词" />
+          <input id="m-test-emotion" class="ab-input ab-col" maxlength="48" placeholder="情绪（可选）" aria-label="情绪筛选" />
+          <input id="m-test-character" class="ab-input ab-col" maxlength="64" placeholder="角色（可选）" aria-label="角色筛选" />
+          <button id="m-test-btn" class="ab-btn ab-btn-primary" type="submit">试搜</button>
+        </form>
+        <div id="m-test-out" role="status" class="hidden" style="margin-top:12px;padding:12px;border-radius:12px;background:var(--card-2);overflow-wrap:anywhere"></div>
       </div>
 
       <div class="ab-card">
         <div class="ab-row" style="justify-content:space-between;margin-bottom:10px">
-          <h3 style="margin:0">Magpie 已上云直链缓存 & 使用记录（${cloudCache.length} 张 · 命中时复用已上传链接）</h3>
-          ${cloudCache.length ? '<button id="m-clear-cache" class="ab-btn ab-btn-sm ab-btn-danger">清空全部缓存</button>' : ""}
+          <h3 style="margin:0">神偷 · 已核验的图床记录（最近 ${cloudCache.length} 张）</h3>
+          ${cloudCache.length ? '<button id="m-clear-cache" class="ab-btn ab-btn-sm ab-btn-danger">清空记录</button>' : ""}
         </div>
         ${
           cloudCache.length
             ? `<div class="ab-meme-grid">
                 ${cloudCache.map((c) => `
                   <div class="ab-meme-card">
-                    <img class="ab-meme-thumb" src="${esc(c.url)}" data-preview-img="${esc(c.url)}" alt="${esc(c.emoji_id)}" />
+                    <img class="ab-meme-thumb" loading="lazy" src="${esc(c.url)}" data-preview-img="${esc(c.url)}" alt="${esc(c.caption || c.character || '神偷表情')}" />
                     <div class="ab-row" style="justify-content:space-between">
-                      <b style="font-size:.82rem">${esc(c.character || c.emotion || c.emoji_id)}</b>
+                      <b style="font-size:.82rem;overflow-wrap:anywhere">${esc(c.character || c.emotion || '神偷表情')}</b>
                       <span class="ab-badge ok">用过 ${c.use_count || 1} 次</span>
                     </div>
                     <div style="font-size:.74rem;color:var(--muted);flex:1">${esc(c.caption || c.work || "")}</div>
                     <div class="ab-row">
                       <button class="ab-btn ab-btn-sm" data-collect-cloud="${esc(c.url)}" data-cc-name="${esc(c.character || c.emotion || "Magpie表情")}" data-cc-emo="${esc(c.emotion || "日常")}" data-cc-cap="${esc(c.caption || "")}">⭐ 收藏</button>
-                      <button class="ab-btn ab-btn-sm ab-btn-danger" data-del-cache="${esc(c.emoji_id)}">清缓存</button>
+                      <button class="ab-btn ab-btn-sm ab-btn-danger" data-del-cache="${esc(c.emoji_id)}">移除记录</button>
                     </div>
                   </div>
                 `).join("")}
               </div>`
-            : '<div style="color:var(--muted);font-size:.86rem;padding:10px 0">爱丽丝通过 Magpie+图床用过表情包后，所有上云直链会自动记录在这里，避免重复上传图床～</div>'
+            : '<div style="color:var(--muted);font-size:.86rem;padding:10px 0">爱丽丝选图后，这里会显示经神偷核对内容、由图床摆渡确认的图片。旧临时编号不会用于配图。</div>'
         }
       </div>
 
@@ -1303,16 +1327,16 @@
     const clearAllBtn = document.getElementById("m-clear-cache");
     if (clearAllBtn) {
       clearAllBtn.onclick = async () => {
-        if (!(await openConfirm("清空上云缓存", "确定清空全部 Magpie 图床映射缓存吗？下次命中同图时会重新上传图床。"))) return;
+        if (!(await openConfirm("清空图床使用记录", "确定清空全部已核验记录吗？图床文件、最近轮换和已隔离的旧记录都会保留。"))) return;
         await apiPost("memes/cache/delete", {});
-        toast("缓存已清空");
+        toast("已清空核验记录");
         renderMemes();
       };
     }
     contentEl.querySelectorAll("[data-del-cache]").forEach((b) => {
       b.onclick = async () => {
         await apiPost("memes/cache/delete", { emoji_id: b.dataset.delCache });
-        toast("已清除该条缓存");
+        toast("已移除该条记录");
         renderMemes();
       };
     });
@@ -1330,30 +1354,43 @@
       };
     });
 
-    document.getElementById("m-test-btn").onclick = async () => {
-      const q = document.getElementById("m-test-q").value.trim() || "开心";
+    document.getElementById("m-test-form").onsubmit = async event => {
+      event.preventDefault();
+      const button = document.getElementById("m-test-btn");
+      if(button.disabled) return;
+      const q = document.getElementById("m-test-q").value.trim();
+      const emotion = document.getElementById("m-test-emotion").value.trim();
+      const character = document.getElementById("m-test-character").value.trim();
       const source = document.getElementById("m-test-src").value;
-      const res = await apiPost("memes/test", { query: q, source });
       const out = document.getElementById("m-test-out");
       out.classList.remove("hidden");
+      if(!q && !emotion) { out.textContent = '请输入一个动作或情绪。'; return; }
+      out.textContent = '正在匹配画面…';
+      button.disabled = true;
+      let res;
+      try { res = await apiPost("memes/test", { query: q, emotion, character, source }); }
+      catch(error) { out.textContent = '试搜暂不可用，请稍后再试。'; report(error); return; }
+      finally { button.disabled = false; }
+      const mark = recent => recent ? '<span class="ab-badge warn">近期用过</span>' : '<span class="ab-badge ok">近期未用</span>';
       if (!res.ok) {
         out.innerHTML = `<span style="color:var(--danger)">未命中 / 提示：${esc(res.error)}</span>`;
       } else if (res.source === "magpie") {
         const items = res.items || [];
         out.innerHTML = items.length
           ? `<div style="font-size:.84rem;display:flex;flex-direction:column;gap:6px">
-              <b>Magpie 命中 ${items.length} 条候选：</b>
+              <b>神偷 · ${items.length} 张公开候选</b>
               ${items.map((it) => `<div style="padding:6px 10px;border-radius:8px;background:var(--card)">
-                <code>${esc(it.emoji_id)}</code> · <b>${esc(it.character || "未标记角色")}</b> (${esc(it.emotion || "")}) ${esc(it.scene || "")}
-                ${it.cached_url ? `<a class="ab-badge ok" style="margin-left:6px" href="${esc(it.cached_url)}" target="_blank">已上云 ↗</a>` : ""}
+                <div class="ab-row"><b>${esc([it.work, it.character, it.emotion].filter(Boolean).join(' · ') || '未标记角色')}</b> ${mark(it.recent)}</div>
+                <div style="margin-top:4px">${esc(it.scene || '暂无描述')}</div>
+                ${it.overlay ? `<div style="color:var(--muted)">图中文字「${esc(it.overlay)}」</div>` : ''}
               </div>`).join("")}
             </div>`
-          : `<span style="color:var(--muted)">Magpie 没有找到匹配「${esc(q)}」的表情</span>`;
+          : `<span style="color:var(--muted)">没有找到匹配「${esc(q || emotion)}」的公开表情。可换个动作或情绪再试。</span>`;
       } else {
         out.innerHTML = `<div class="ab-row">
           <img src="${esc(res.url)}" style="width:72px;height:72px;object-fit:contain;border-radius:8px;background:var(--card)" />
           <div style="flex:1;min-width:0">
-            <div><b>命中：${esc(res.meta?.name || res.caption)}</b></div>
+            <div><b>命中：${esc(res.meta?.name || res.caption)}</b> ${mark(res.recent)}</div>
             <code style="font-size:.78rem;word-break:break-all;color:var(--primary)">${esc(res.markdown)}</code>
           </div>
         </div>`;

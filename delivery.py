@@ -9,7 +9,45 @@ from collections.abc import Callable
 from contextlib import closing
 from pathlib import Path
 
-GROUP = re.compile(r"([^:\s,]+):GroupMessage:([^:\s,]+)")
+GROUP = re.compile(r"([^:\s,，;；]+):GroupMessage:([^:\s,，;；]+)")
+
+
+class InvalidPush(ValueError):
+    """Only errors safe to display before creating a post."""
+
+
+def publish_options(push: object, target: object) -> tuple[bool, str]:
+    """Validate plugin-only arguments before a write. Never split a single target."""
+    if isinstance(push, str) and push.strip().lower() in ("true", "false"):
+        push = push.strip().lower() == "true"
+    if not isinstance(push, bool):
+        raise InvalidPush("push_to_group 应为 true 或 false。")
+    if type(target) is int and target > 0:
+        target = str(target)
+    if not isinstance(target, str):
+        raise InvalidPush("target_group 应为单个群号或群会话标识。")
+    target = target.strip()
+    if target and not (re.fullmatch(r"[0-9]+", target) or GROUP.fullmatch(target)):
+        raise InvalidPush("target_group 只能填写一个群号或 平台:GroupMessage:群号。")
+    return push, target
+
+
+def target_note(result: dict, target: str) -> str:
+    """Describe the explicit target separately without exposing any other groups."""
+
+    def matches(destination: str) -> bool:
+        return destination == target or (
+            ":" not in target and destination.endswith(":GroupMessage:" + target)
+        )
+
+    for failure in result.get("failed", ()):
+        if matches(failure["target"]):
+            return "指定群推送失败，" + failure["error"] + "。"
+    if any(matches(dest) for dest in result.get("sent", ())):
+        return "指定群通知已提交给平台。"
+    if any(matches(dest) for dest in result.get("unchanged", ())):
+        return "指定群已发送或正在发送，本次未重复推送。"
+    return "指定群未匹配，请核对群号和平台。"
 
 
 def targets(
@@ -114,4 +152,7 @@ def delivery_note(result: dict) -> str:
     failed = len(result.get("failed", ()))
     skipped = len(result.get("unchanged", ()))
     status = ("部分失败" if sent or skipped else "全部失败") if failed else "完成"
-    return f"群推送{status}，平台已接收 {sent} 个，失败 {failed} 个，防重跳过 {skipped} 个。"
+    return (
+        f"群推送{status}，平台已接收 {sent} 个，失败 {failed} 个，防重跳过 {skipped} 个。"
+        + result.get("target_note", "")
+    )

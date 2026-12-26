@@ -9,6 +9,7 @@ import io
 import re
 import time
 import unittest
+from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
 from fixture import PLUGIN, ROOT, Group, TestFerry, create_plugin
@@ -218,12 +219,164 @@ class Workflow(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(resolve(self.a), [a])
         self.assertEqual(resolve(self.b), [a, b])
         self.assertEqual(resolve(self.b, push_to_group=False), [a])
-        self.assertEqual(resolve(self.b, target_group="999"), [a])
+        self.assertEqual(
+            resolve(self.b, target_group="999"), [a, "default:GroupMessage:999"]
+        )
         self.assertEqual(resolve(None, target_group="222"), [a, b])
         alt = "other:GroupMessage:111"
         self.assertEqual(
             targets(["111", a, alt, a], self.store.resolve_umo_for_group), [a, alt]
         )
+
+    async def test_automatic_and_explicit_are_independent(self):
+        a, b = self.a.unified_msg_origin, self.b.unified_msg_origin
+        self.config.update(notify_groups="111," + a, optional_notify_groups="")
+        for auto, push, target, expected in [
+            (True, False, "222", [a]),
+            (True, True, "", [a]),
+            (False, True, "222", [b]),
+            (False, False, "222", []),
+            (True, True, "222", [a, b]),
+            (True, True, "111", [a]),
+            (True, True, a, [a]),
+        ]:
+            with self.subTest(auto=auto, push=push, target=target):
+                self.host.sent.clear()
+                self.config["auto_push_on_publish"] = auto
+                await self.plugin.tool_blog_publish(
+                    None, uuid4().hex, "测试", push_to_group=push, target_group=target
+                )
+                self.assertEqual(self.host.sent, expected)
+        # An explicit target on a different adapter must not replace a listed group.
+        self.config.update(notify_groups="111")
+        other = "other:GroupMessage:111"
+        self.assertEqual(
+            self.plugin._resolve_publish_push_targets(None, target_group=other),
+            [a, other],
+        )
+        self.host.sent.clear()
+        self.host.reject.add(a)
+        result = await self.plugin.tool_blog_publish(
+            None, uuid4().hex, "测试", target_group=b
+        )
+        self.assertIn("部分失败", result)
+        self.assertIn("指定群通知已提交", result)
+        self.assertEqual(self.host.sent, [a, b])
+
+    async def test_explicit_publish_outside_optional_groups(self):
+        publish = self.plugin.tool_blog_publish
+        a, b = self.a.unified_msg_origin, self.b.unified_msg_origin
+        self.config["optional_notify_groups"] = ""
+        args = {
+            "title": "指定群 " + uuid4().hex,
+            "content": "仅本地",
+            "push_to_group": True,
+            "target_group": "222",
+            "push_intro": "通知内容",
+        }
+        with patch.object(
+            self.client, "create_post", wraps=self.client.create_post
+        ) as create:
+            note = await publish(self.a, **args)
+            payload = create.await_args.args[0]
+            self.assertFalse(
+                {"push_to_group", "push_intro", "target_group"} & payload.keys()
+            )
+        self.assertEqual(self.host.sent, [a, b])
+        self.assertIn("指定群通知已提交", note)
+        self.assertNotIn(a, note)
+        again = await publish(None, **args)
+        self.assertIn("本次未重复推送", again)
+        self.assertEqual(self.host.sent, [a, b])
+        self.config.update(notify_groups="", optional_notify_groups="111,333")
+        args["title"] += " 定时任务"
+        self.host.reject.add(b)
+        failed = await publish(None, **args)
+        self.assertIn("发布成功", failed)
+        self.assertIn("指定群推送失败", failed)
+        self.assertEqual(self.host.sent, [a, b, b])
+        self.host.reject.clear()
+        self.assertIn("指定群通知已提交", await publish(self.a, **args))
+        self.assertEqual(self.host.sent, [a, b, b, b])
+
+    async def test_publish_target_switches_and_validation(self):
+        self.config.update(notify_groups="", optional_notify_groups="")
+        publish = self.plugin.tool_blog_publish
+        b = self.b.unified_msg_origin
+        with patch.object(self.client, "create_post", new_callable=AsyncMock) as create:
+            for target in (
+                "111,222",
+                "111，222",
+                "local:FriendMessage:123",
+                "111 222",
+                "-1",
+                ["222"],
+            ):
+                note = await publish(self.a, "无效请求", "仅本地", target_group=target)
+                self.assertIn("target_group", note)
+            self.assertIn(
+                "push_to_group",
+                await publish(self.a, "测试", "仅本地", push_to_group="bad"),
+            )
+            create.assert_not_called()
+        for push in (False, "false"):
+            await publish(
+                self.a, uuid4().hex, "仅本地", push_to_group=push, target_group="222"
+            )
+        await publish(self.b, uuid4().hex, "仅本地")
+        self.config.update(
+            auto_push_on_publish=False,
+            notify_groups="111",
+            optional_notify_groups="111",
+        )
+        await publish(self.a, uuid4().hex, "仅本地")
+        self.assertFalse(self.host.sent)
+        note = await publish(self.a, uuid4().hex, "仅本地", target_group=b)
+        self.assertIn("指定群通知已提交", note)
+        self.assertEqual(self.host.sent, [b])
+        self.host.sent.clear()
+        self.config.update(auto_push_on_publish=True, notify_groups="222," + b)
+        await publish(self.a, uuid4().hex, "仅本地", target_group=" 222 ")
+        self.assertEqual(self.host.sent, [b])
+        self.config.update(
+            optional_notify_groups="other:GroupMessage:555", notify_groups=""
+        )
+        await publish(None, uuid4().hex, "仅本地", target_group=555)
+        self.assertEqual(self.host.sent[-1], "other:GroupMessage:555")
+
+    async def test_editor_push_options_are_local(self):
+        app = Quart("local-only")
+        self.config.update(notify_groups="", optional_notify_groups="")
+        body = {
+            "title": uuid4().hex,
+            "content": "仅本地",
+            "push_to_group": True,
+            "target_group": "222",
+            "push_intro": "自定义开场",
+        }
+        with patch.object(
+            self.client, "create_post", wraps=self.client.create_post
+        ) as create:
+            async with app.test_request_context("/fixture", method="POST", json=body):
+                response = await app.make_response(
+                    await self.plugin.web_api.save_post()
+                )
+                self.assertEqual(response.status_code, 200)
+                self.assertIn(
+                    "指定群通知已提交",
+                    (await response.get_json())["data"]["delivery"]["target_note"],
+                )
+            self.assertFalse(
+                {"target_group", "push_to_group", "push_intro"}
+                & create.await_args.args[0].keys()
+            )
+        self.assertEqual(self.host.sent, [self.b.unified_msg_origin])
+        async with app.test_request_context(
+            "/fixture", method="POST", json={**body, "target_group": "111,222"}
+        ):
+            response = await app.make_response(await self.plugin.web_api.save_post())
+            self.assertEqual(response.status_code, 400)
+        self.assertEqual(len(self.host.sent), 1)
 
     async def test_idempotent_publish_and_retry(self):
         a, b = self.a.unified_msg_origin, self.b.unified_msg_origin

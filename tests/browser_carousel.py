@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import re
 from pathlib import Path
+from uuid import uuid4
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -97,6 +98,134 @@ def run(screens: Path | None):
             panel = ctx.new_page()
             panel.goto(DASH)
             panel.wait_for_selector(".ab-stats")
+            panel.click('[data-tab="memes"]')
+            expect(panel.locator("#m-recent")).to_contain_text("0 / 18")
+            panel.fill("#m-test-q", "歪头不解")
+            panel.fill("#m-test-emotion", "疑问")
+            panel.fill("#m-test-character", "兔子")
+            with panel.expect_response(re.compile("/memes/test$")) as query:
+                panel.press("#m-test-q", "Enter")
+            assert query.value.request.post_data_json == {
+                "source": "magpie",
+                "query": "歪头不解",
+                "emotion": "疑问",
+                "character": "兔子",
+            }
+            expect(panel.locator("#m-test-out")).to_contain_text("未检测到")
+            panel.select_option("#m-test-src", "builtin")
+            panel.click("#m-test-btn")
+            expect(panel.locator("#m-test-out")).to_contain_text("没有足够贴合")
+            panel.fill("#m-test-character", "")
+            panel.click("#m-test-btn")
+            expect(panel.locator("#m-test-out")).to_contain_text("歪头不解")
+            expect(panel.locator("#m-test-out")).to_contain_text("近期未用")
+            expect(panel.locator("#m-test-out")).to_contain_text("#meme)")
+            for w in (1440, 390, 320):
+                panel.set_viewport_size({"width": w, "height": 920})
+                assert (
+                    panel.evaluate("document.documentElement.scrollWidth-innerWidth")
+                    <= 1
+                )
+                assert panel.evaluate(
+                    "[...document.querySelectorAll('#m-test-form input')].every(el=>el.offsetWidth>110)"
+                )
+            panel.set_viewport_size({"width": 1440, "height": 970})
+            print(
+                "PASS read-only meme preview, missing provider, character and mood filters, phone layout"
+            )
+            panel.route(
+                "**/memes/test",
+                lambda route: route.fulfill(
+                    json={
+                        "data": {
+                            "source": "magpie",
+                            "ok": True,
+                            "items": [
+                                {
+                                    "character": "小熊",
+                                    "work": "森林茶会",
+                                    "emotion": "confused",
+                                    "scene": "小熊歪头",
+                                    "overlay": "<b>怎么了</b>",
+                                    "recent": True,
+                                },
+                                {
+                                    "character": "兔子",
+                                    "emotion": "confused",
+                                    "scene": "兔子歪头不解",
+                                    "recent": False,
+                                },
+                            ],
+                        }
+                    }
+                ),
+            )
+            panel.select_option("#m-test-src", "magpie")
+            panel.click("#m-test-btn")
+            expect(panel.locator("#m-test-out")).to_contain_text("森林茶会 · 小熊")
+            expect(panel.locator("#m-test-out")).to_contain_text("<b>怎么了</b>")
+            expect(panel.locator("#m-test-out .ab-badge")).to_have_text(
+                ["近期用过", "近期未用"]
+            )
+            expect(panel.locator("#m-test-out")).not_to_contain_text("undefined")
+            panel.unroute("**/memes/test")
+            if screens:
+                screens.mkdir(parents=True, exist_ok=True)
+                panel.locator(".ab-card").filter(has_text="试搜配图").screenshot(
+                    path=screens / "meme-preview-fixture.png"
+                )
+            panel.click('[data-tab="posts"]')
+            panel.click("#p-new-btn")
+            panel.route(
+                "**/memes/status*",
+                lambda route: route.fulfill(
+                    json={
+                        "data": {
+                            "pool": [
+                                {
+                                    "name": "挥手",
+                                    "url": BLOG + "/assets/banner-d2.webp?x=(1)#old",
+                                    "caption": "小熊[挥手]",
+                                }
+                            ]
+                        }
+                    }
+                ),
+            )
+            panel.click("#pe-pick-meme")
+            panel.click('[data-pick-idx="0"]')
+            assert (
+                panel.input_value("#pe-content").strip()
+                == "![表情:小熊【挥手】]("
+                + BLOG
+                + "/assets/banner-d2.webp?x=%281%29#meme)"
+            )
+            expect(panel.locator("#pe-preview figure.meme")).to_have_count(1)
+            panel.unroute("**/memes/status*")
+            print("PASS recent labels, literal overlay text and safe sticker insertion")
+            panel.fill("#pe-title", "定向推送 " + uuid4().hex)
+            panel.fill("#pe-content", "仅用于本机模拟发布")
+            panel.fill("#pe-target", "222")
+            panel.click("#pe-save")
+            expect(panel.locator("#ab-modal")).to_contain_text("指定群 222")
+            panel.click("#m-cancel")
+            expect(panel.locator("#pe-target")).to_have_value("222")
+            panel.click("#pe-save")
+            with panel.expect_response(re.compile("/posts/save$")) as saved:
+                panel.click("#m-ok")
+            request = saved.value.request.post_data_json
+            assert request["push_to_group"] is True and request["target_group"] == "222"
+            assert saved.value.json()["data"]["delivery"]["sent"] == [
+                "default:GroupMessage:222"
+            ]
+            expect(panel.locator("#ab-toast")).to_contain_text("指定群通知已提交")
+            expect(panel.locator("#p-editor")).to_be_hidden()
+            panel.click("#p-new-btn")
+            expect(panel.locator("#pe-target")).to_have_value("")
+            panel.click("#pe-cancel")
+            panel.click('[data-tab="overview"]')
+            panel.wait_for_selector(".ab-stats")
+            print("PASS confirm a single target and clear it for the next new post")
             panel.evaluate("document.documentElement.dataset.theme='light'")
             expect(panel.locator("html")).to_have_class(re.compile(r"\blight\b"))
             panel.click("#ab-btn-theme")
@@ -211,7 +340,7 @@ def run(screens: Path | None):
             page = ctx.new_page()
             page.set_viewport_size({"width": 390, "height": 844})
             page.goto(BLOG)
-            expect(page.locator(".hero")).to_have_class(re.compile("art-free"))
+            expect(page.locator("#scene")).to_have_class(re.compile("art-free"))
             expect(page.locator("[data-next]")).not_to_be_visible()
             page.set_viewport_size({"width": 1440, "height": 935})
             expect(page.locator("[data-next]")).to_be_visible()
@@ -221,9 +350,8 @@ def run(screens: Path | None):
             page.click("[data-next]")
             expect(page.locator("[data-slide-position]")).to_have_text("2 / 4")
             page.set_viewport_size({"width": 390, "height": 844})
-            expect(page.locator(".hero-slide.current img")).to_have_attribute(
-                "src", re.compile("^data:")
-            )
+            expect(page.locator("#scene")).to_have_class(re.compile("art-free"))
+            expect(page.locator(".hero-slide.current img")).to_have_count(0)
             expect(page.locator("[data-next]")).not_to_be_visible()
             print(
                 "PASS remove last image, empty theme, switch breakpoints, no cross-device leakage"
