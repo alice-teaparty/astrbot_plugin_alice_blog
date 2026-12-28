@@ -10,6 +10,7 @@ from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+from weakref import WeakValueDictionary
 
 import aiohttp
 from astrbot.api import logger
@@ -38,6 +39,12 @@ PLUGIN_NAME = "astrbot_plugin_alice_blog"
 
 
 WINDOW = 18
+LOCAL_SEARCH_SECONDS = 6
+LEGACY_SEARCH_SECONDS = 55
+SLOW_SEARCH_SECONDS = 4
+EXPORT_SECONDS = 6
+UPLOAD_SECONDS = 32
+PICK_SECONDS = 105
 TURN_KEY = "alice_blog_meme_picks"
 NO_MATCH = "没有足够贴合且可轮换的图片。换个具体动作或情绪再试，也可以保留纯文字。"
 
@@ -88,7 +95,13 @@ class MemeService:
     ):
         self.context = context
         self.config = config
-        self._pick_lock = asyncio.Lock()
+        # Magpie replaces slots per event. Unrelated events may search and
+        # upload concurrently. Only history commits need a shared lock.
+        self._event_locks: WeakValueDictionary[int, asyncio.Lock] = (
+            WeakValueDictionary()
+        )
+        self._history_lock = asyncio.Lock()
+        self._pending: set[str] = set()
 
         if data_dir is None:
             if StarTools is not None:
@@ -268,6 +281,17 @@ class MemeService:
             )
             return cur.rowcount or 0
 
+    @staticmethod
+    def _supports_local(magpie: Any) -> bool:
+        getter = getattr(magpie, "get_capabilities", None)
+        if not callable(getter):
+            return False
+        try:
+            return "local_search" in getter().get("features", ())
+        except Exception as exc:  # noqa: BLE001 - compatibility with older providers
+            logger.debug(f"[alice_blog] 无法读取神偷检索能力：{type(exc).__name__}")
+            return False
+
     def get_status(self) -> dict[str, Any]:
         magpie = self._magpie()
         ferry = self._get_plugin_instance("astrbot_plugin_imgbed_ferry")
@@ -286,6 +310,7 @@ class MemeService:
                 for name in ("search_meme_candidates", "export_meme_asset")
             ),
             "ferry_available": callable(getattr(ferry, "upload_asset", None)),
+            "magpie_local_search": self._supports_local(magpie),
             "builtin_pool_count": len(self.get_builtin_pool()),
             "cloud_cache_count": verified,
             "legacy_cache_count": total - verified,
@@ -356,6 +381,7 @@ class MemeService:
         preview: bool = False,
     ) -> list[tuple[str, dict]]:
         pool = {}
+        alternatives = {}
         for rank, item in enumerate(items):
             if not isinstance(item, dict):
                 continue
@@ -373,16 +399,21 @@ class MemeService:
             if key in pool or (not preview and history.get(key) == 0):
                 continue
             score = intent.score(item)
+            near = not score and bool(intent.required)
+            if near:
+                score = intent.score(item, near=True)
             if score:
                 # Respect Magpie's ordering within a relevance band. Break ties
                 # with its real use count, then rotate the little-used images.
                 uses = item.get("use_count", 0)
                 penalty = min(1.5, max(0, uses) * 0.05) if isinstance(uses, int) else 0
-                pool[key] = (
+                target = alternatives if near else pool
+                target[key] = (
                     item,
                     score,
                     score - min(rank, 20) * 0.07 - penalty + random.random() * 0.75,
                 )
+        pool = pool or alternatives
         if not pool:
             return []
         best = max(score for _, score, _ in pool.values())
@@ -405,37 +436,63 @@ class MemeService:
         if intent.character:
             filters["character"] = intent.character
 
-        async def search(phrase: str) -> list[tuple[str, dict]]:
-            rows = await asyncio.wait_for(
-                magpie.search_meme_candidates(event, phrase, limit=24, filters=filters),
-                timeout=8,
-            )
-            return self._rank(
-                list(rows or [])[:24], intent, history, external=True, preview=preview
-            )
+        local = self._supports_local(magpie)
+        options = {"local_only": True} if local else {}
+        budget = LOCAL_SEARCH_SECONDS if local else LEGACY_SEARCH_SECONDS
+        start = time.monotonic()
+        channel = "local" if local else "legacy"
+        calls = 0
 
-        # Each search overwrites the event's IDs. Remember only the query for a
-        # fallback and spend the last search refreshing its slots if necessary.
-        fallback, previous_age = "", -1
+        async def lookup(phrase: str) -> tuple[int, list[tuple[str, dict]]]:
+            rows = await magpie.search_meme_candidates(
+                event, phrase, limit=24, filters=filters, **options
+            )
+            items = list(rows or [])[:24]
+            ranked = await asyncio.to_thread(
+                self._rank, items, intent, history, external=True, preview=preview
+            )
+            return len(items), ranked
+
+        async def search(phrase: str) -> list[tuple[str, dict]]:
+            nonlocal calls
+            remaining = budget - (time.monotonic() - start)
+            if remaining <= 0:
+                raise TimeoutError
+            calls += 1
+            count, ranked = await asyncio.wait_for(lookup(phrase), timeout=remaining)
+            logger.info(
+                f"[alice_blog] 表情检索 mode={channel} preview={int(preview)} "
+                f"attempt={calls} rows={count} matched={len(ranked)} "
+                f"elapsed={time.monotonic() - start:.2f}s"
+            )
+            return ranked
+
+        # Never retain an earlier event slot. A refresh counts towards the
+        # three-call limit. A slow legacy provider gets just one full search.
+        fallback = ""
+        best = (-1, -1, -1)
+        current = ""
         ranked = []
-        for index, phrase in enumerate(intent.searches()):
-            if index == 2 and fallback:
-                return await search(fallback)
+        for phrase in intent.searches():
+            if calls == 2 and fallback:
+                break
+            current = phrase
             ranked = await search(phrase)
+            if not local and time.monotonic() - start >= SLOW_SEARCH_SECONDS:
+                return ranked
             if not ranked:
                 continue
-            if preview or ranked[0][0] not in history or index == 2:
+            key, row = ranked[0]
+            exact = intent.score(row)
+            age = history.get(key, WINDOW + 1)
+            if exact and (preview or key not in history):
                 return ranked
-            if fallback:
-                return (
-                    ranked
-                    if history[ranked[0][0]] >= previous_age
-                    else await search(fallback)
-                )
-            fallback, previous_age = phrase, history[ranked[0][0]]
-        if not fallback:
-            return []
-        return ranked if ranked else await search(fallback)
+            quality = (int(bool(exact)), age, exact or intent.score(row, near=True))
+            if quality >= best:
+                fallback, best = current, quality
+        if not fallback or current == fallback:
+            return ranked
+        return await search(fallback)
 
     async def search_magpie_preview(
         self, query: str, limit: int = 6, *, emotion: str = "", character: str = ""
@@ -445,13 +502,20 @@ class MemeService:
             return {"ok": False, "error": "未检测到 meme神偷。"}
         try:
             history = await asyncio.to_thread(self._history)
+            intent = Intent(query, emotion, character)
             ranked = await self._candidates(
                 magpie,
                 DashboardPreview(),
-                Intent(query, emotion, character),
+                intent,
                 history,
                 preview=True,
             )
+        except TimeoutError:
+            logger.warning("[alice_blog] 表情试搜超时 stage=search")
+            return {
+                "ok": False,
+                "error": "神偷检索超时，请检查本地检索能力或向量服务。",
+            }
         except Exception as exc:  # noqa: BLE001 - integration boundary
             logger.info(f"[alice_blog] 预览神偷候选失败：{type(exc).__name__}")
             return {
@@ -468,6 +532,7 @@ class MemeService:
                     "scene": description(c),
                     "overlay": clean_text(c.get("overlay_text"), 60),
                     "recent": key in history,
+                    "approximate": not intent.score(c),
                 }
                 for key, c in ranked[:limit]
             ],
@@ -475,11 +540,13 @@ class MemeService:
 
     @staticmethod
     def _result(intent: Intent, item: dict, url: str, provider: str) -> dict[str, Any]:
-        label = intent.label(item)
+        approximate = not intent.score(item)
+        label = description(item)[:72] if approximate else intent.label(item)
         md_url = url.replace("(", "%28").replace(")", "%29") + "#meme"
         return {
             "ok": True,
             "provider": provider,
+            "approximate": approximate,
             "url": url,
             "caption": label,
             "markdown": f"![表情:{label}]({md_url})",
@@ -529,18 +596,48 @@ class MemeService:
             return {"ok": False, "error": "meme神偷的搜索或导出接口不可用。"}
         if not callable(getattr(ferry, "upload_asset", None)):
             return {"ok": False, "error": "图床摆渡的上传接口不可用。"}
-        ranked = await self._candidates(magpie, event, intent, history)
+        started = time.monotonic()
+        try:
+            ranked = await self._candidates(magpie, event, intent, history)
+        except TimeoutError:
+            logger.warning(
+                f"[alice_blog] 表情检索超时 stage=search elapsed={time.monotonic() - started:.2f}s"
+            )
+            return {"ok": False, "error": "神偷检索超时。"}
+        except Exception as exc:  # noqa: BLE001 - isolate provider failures
+            logger.warning(
+                f"[alice_blog] 表情检索失败 stage=search error={type(exc).__name__}"
+            )
+            return {"ok": False, "error": "神偷检索暂不可用。"}
         if not ranked:
             return {"ok": False, "error": NO_MATCH}
-        for key, item in ranked[:3]:
+        attempts = 0
+        for key, item in ranked:
+            if attempts >= 3:
+                break
+            # Another writer may have finished between search and export.
+            # Reserve the digest before any network work, then release the lock.
+            async with self._history_lock:
+                current = await asyncio.to_thread(self._history)
+                if (
+                    key in self._pending
+                    or current.get(key) == 0
+                    or (key not in history and key in current)
+                ):
+                    continue
+                self._pending.add(key)
+            attempts += 1
             asset = None
             try:
                 try:
                     asset = await asyncio.wait_for(
-                        magpie.export_meme_asset(item["emoji_id"], event), timeout=5
+                        magpie.export_meme_asset(item["emoji_id"], event),
+                        timeout=EXPORT_SECONDS,
                     )
                 except Exception as exc:  # noqa: BLE001 - an expired candidate need not block the next one
-                    logger.debug(f"[alice_blog] 表情候选导出失败：{type(exc).__name__}")
+                    logger.warning(
+                        f"[alice_blog] 表情导出失败 stage=export error={type(exc).__name__}"
+                    )
                     continue
                 if not asset or content_key(getattr(asset, "sha256", None)) != key:
                     continue
@@ -553,34 +650,54 @@ class MemeService:
                 if metadata.get("hash") and content_key(metadata["hash"]) != key:
                     continue
                 actual = {**item, **metadata}
-                if not intent.score(actual):
+                # Recheck the actual metadata at the same matching level.
+                if not intent.score(actual, near=not intent.score(item)):
                     continue
                 # Always use Ferry, even for a familiar SHA. Only Ferry knows the
                 # current endpoint, compression policy, permissions and quota.
-                result = await asyncio.wait_for(
-                    ferry.upload_asset(
-                        event,
-                        asset,
-                        folder=str(
-                            self.config.get("imgbed_folder") or "alice-blog/memes"
-                        ).strip(),
-                        compress=bool(self.config.get("imgbed_compress", True)),
-                        output_format="url",
-                    ),
-                    timeout=28,
-                )
+                try:
+                    result = await asyncio.wait_for(
+                        ferry.upload_asset(
+                            event,
+                            asset,
+                            folder=str(
+                                self.config.get("imgbed_folder") or "alice-blog/memes"
+                            ).strip(),
+                            compress=bool(self.config.get("imgbed_compress", True)),
+                            output_format="url",
+                        ),
+                        timeout=UPLOAD_SECONDS,
+                    )
+                except TimeoutError:
+                    logger.warning(
+                        f"[alice_blog] 表情上传超时 stage=upload elapsed={time.monotonic() - started:.2f}s"
+                    )
+                    return {"ok": False, "error": "图床上传超时。"}
+                except Exception as exc:  # noqa: BLE001 - do not repeat a possibly completed upload
+                    logger.warning(
+                        f"[alice_blog] 表情上传失败 stage=upload error={type(exc).__name__}"
+                    )
+                    return {"ok": False, "error": "图床上传暂不可用。"}
                 if (
                     not isinstance(result, dict)
                     or not result.get("success")
                     or not (url := usable_url(result.get("url")))
                 ):
+                    logger.warning("[alice_blog] 图床未返回有效链接 stage=upload")
                     return {
                         "ok": False,
                         "error": "图床未返回有效图片链接，请检查上传权限和配额。",
                     }
-                if history.get(url_key(url)) == 0:
-                    continue
-                await asyncio.to_thread(self._remember, key, actual, url)
+                async with self._history_lock:
+                    current = await asyncio.to_thread(self._history)
+                    link = url_key(url)
+                    if (
+                        history.get(link) == 0
+                        or current.get(link) == 0
+                        or current.get(key) == 0
+                    ):
+                        continue
+                    await asyncio.to_thread(self._remember, key, actual, url)
                 selected = self._result(
                     intent,
                     actual,
@@ -590,6 +707,7 @@ class MemeService:
                 selected["_image_key"] = key
                 return selected
             finally:
+                self._pending.discard(key)
                 if callable(getattr(asset, "release", None)):
                     try:
                         asset.release()
@@ -597,6 +715,9 @@ class MemeService:
                         logger.debug(
                             f"[alice_blog] 表情资源释放失败：{type(exc).__name__}"
                         )
+        logger.info(
+            f"[alice_blog] 表情导出或去重未通过 stage=verify attempts={attempts}"
+        )
         return {
             "ok": False,
             "error": "没有可核验且未刚刚使用的公开候选。可换一个动作，或保留纯文字。",
@@ -620,38 +741,55 @@ class MemeService:
         intent = Intent(query, emotion, character, caption)
         if not intent.searches():
             return {"ok": False, "error": "请提供一个具体的表情或情绪。"}
-        # Keep selection, short-lived candidate export and history updates in
-        # order, including concurrent tool calls on the same AstrBot event.
-        async with self._pick_lock:
-            if ContextWrapper is not None and isinstance(event, ContextWrapper):
-                event = event.context.event
+        if ContextWrapper is not None and isinstance(event, ContextWrapper):
+            event = event.context.event
+        started = time.monotonic()
+        try:
+            result = await asyncio.wait_for(
+                self._pick_for_event(event, intent, mode), timeout=PICK_SECONDS
+            )
+        except TimeoutError:
+            logger.warning("[alice_blog] 表情取图总时限已到 stage=pick")
+            return {"ok": False, "error": "本轮表情取图超时，请保留纯文字。"}
+        logger.info(
+            f"[alice_blog] 表情取图 provider={result.get('provider', 'none')} "
+            f"approximate={int(bool(result.get('approximate')))} "
+            f"elapsed={time.monotonic() - started:.2f}s"
+        )
+        return result
+
+    async def _pick_for_event(
+        self, event: Any, intent: Intent, mode: str
+    ) -> dict[str, Any]:
+        async with self._event_locks.setdefault(id(event), asyncio.Lock()):
             turn = _turn_keys(event)
-            history = await asyncio.to_thread(self._history)
-            history.update(dict.fromkeys(turn, 0))
+            external = None
             if mode != "builtin_pool":
+                history = await asyncio.to_thread(self._history)
+                history.update(dict.fromkeys(turn, 0))
+                history.update(dict.fromkeys(self._pending, 0))
                 try:
-                    external = await asyncio.wait_for(
-                        self._external(event, intent, history), timeout=42
+                    external = await self._external(event, intent, history)
+                except Exception as exc:  # noqa: BLE001 - third-party handles can expire on reload
+                    logger.warning(
+                        f"[alice_blog] 表情联动中断 stage=integration error={type(exc).__name__}"
                     )
-                except Exception as exc:  # noqa: BLE001 - isolate external provider failures
-                    logger.warning(f"[alice_blog] 表情联动失败：{type(exc).__name__}")
-                    external = {"ok": False, "error": "表情联动超时或暂时不可用。"}
-                if external["ok"] or mode == "magpie_ferry":
-                    if external["ok"]:
-                        turn.extend(
-                            (external.pop("_image_key"), url_key(external["url"]))
-                        )
+                    external = {"ok": False, "error": "表情联动暂不可用。"}
+                if external["ok"]:
+                    turn.extend((external.pop("_image_key"), url_key(external["url"])))
                     return external
-            builtin = await asyncio.to_thread(self._builtin, intent, history)
-            if builtin["ok"]:
-                turn.append(url_key(builtin["url"]))
-            if (
-                mode == "auto"
-                and not builtin["ok"]
-                and external.get("error") != NO_MATCH
-            ):
-                return {
-                    "ok": False,
-                    "error": external["error"] + " 通用池也无合适配图，请保留纯文字。",
-                }
-            return builtin
+                if mode == "magpie_ferry":
+                    return external
+            async with self._history_lock:
+                history = await asyncio.to_thread(self._history)
+                history.update(dict.fromkeys(turn, 0))
+                builtin = await asyncio.to_thread(self._builtin, intent, history)
+                if builtin["ok"]:
+                    turn.append(url_key(builtin["url"]))
+                elif external and external.get("error") != NO_MATCH:
+                    return {
+                        "ok": False,
+                        "error": external["error"]
+                        + " 通用池也无合适配图，请保留纯文字。",
+                    }
+                return builtin

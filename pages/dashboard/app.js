@@ -45,6 +45,10 @@
     return `平台已接收 ${r.sent?.length || 0} 个，失败 ${r.failed?.length || 0} 个，防重跳过 ${r.unchanged?.length || 0} 个。` + (r.target_note || '');
   }
   function report(e) { if(e?.name==='AbortError')return; toast(e?.message || '操作失败，请检查连接后重试。', true); }
+  function magpieStatus(status) {
+    if (!status.magpie_available) return '未检测到';
+    return status.magpie_local_search ? '本地检索' : '兼容检索';
+  }
   async function mayLeave() {
     if (saving) { toast('正在保存，请稍候。'); return false; }
     if (!dirty) return true;
@@ -319,7 +323,7 @@
           <h3>表情包引擎状态（本地）</h3>
           <div class="ab-row">
             <span class="ab-badge">模式：${esc(m.mode)}</span>
-            <span class="ab-badge ${m.magpie_available ? "ok" : "warn"}">meme_magpie：${m.magpie_available ? "在线" : "未检测"}</span>
+            <span class="ab-badge ${m.magpie_available ? "ok" : "warn"}">神偷 · ${magpieStatus(m)}</span>
             <span class="ab-badge ${m.ferry_available ? "ok" : "warn"}">imgbed_ferry：${m.ferry_available ? "在线" : "未检测"}</span>
             <span class="ab-badge">通用池：${m.builtin_pool_count ?? 0} 张 · 已核验：${m.cloud_cache_count ?? 0} 张</span>
           </div>
@@ -400,7 +404,7 @@
           <p style="font-size:14px;color:var(--muted)">识图中 ${d.vision?.active||0}　等待 ${d.vision?.waiting||0} / ${d.vision?.capacity||32}　队满跳过 ${d.vision?.dropped||0}</p>
           <div class="ab-row" style="margin-bottom:14px">
             <span class="ab-badge">模式：${esc(m.mode)}</span>
-            <span class="ab-badge ${m.magpie_available ? "ok" : "warn"}">meme_magpie：${m.magpie_available ? "在线" : "未检测"}</span>
+            <span class="ab-badge ${m.magpie_available ? "ok" : "warn"}">神偷 · ${magpieStatus(m)}</span>
             <span class="ab-badge ${m.ferry_available ? "ok" : "warn"}">imgbed_ferry：${m.ferry_available ? "在线" : "未检测"}</span>
             <span class="ab-badge">通用表情池：${m.builtin_pool_count ?? 0} 张</span>
           </div>
@@ -1153,7 +1157,7 @@
       <div class="ab-card">
         <h3>表情图库 · 配图与轮换</h3>
         <div class="ab-row" style="margin-bottom:12px">
-          <span class="ab-badge ${st.magpie_available ? "ok" : "warn"}">meme_magpie：${st.magpie_available ? "已就绪" : "未检测到"}</span>
+          <span class="ab-badge ${st.magpie_available ? "ok" : "warn"}" id="m-magpie">神偷 · ${magpieStatus(st)}</span>
           <span class="ab-badge ${st.ferry_available ? "ok" : "warn"}">imgbed_ferry：${st.ferry_available ? "已就绪" : "未检测到"}</span>
           <span class="ab-badge">已核验 ${st.cloud_cache_count ?? cloudCache.length} 张</span>
           <span class="ab-badge" id="m-recent">近 7 天用图 ${st.recent_count ?? 0} / ${st.window ?? 18} 次</span>
@@ -1181,7 +1185,7 @@
       </div>
       <div class="ab-card">
         <h3>试搜配图</h3>
-        <p style="color:var(--muted);font-size:.85rem">只预览匹配结果，不上传图片，也不计入轮换。神偷仅展示公开候选的画面描述，实际选图还会检查当前会话权限。</p>
+        <p style="color:var(--muted);font-size:.85rem">试搜只展示公开候选的画面描述或通用池预览，不上传，也不计入轮换。标有「近似匹配」的图片只符合部分动作，使用前请核对画面。</p>
         <form id="m-test-form" class="ab-row" style="margin-top:12px">
           <select id="m-test-src" class="ab-select" style="width:145px" aria-label="试搜来源">
             <option value="magpie">神偷公开图库</option>
@@ -1372,6 +1376,7 @@
       catch(error) { out.textContent = '试搜暂不可用，请稍后再试。'; report(error); return; }
       finally { button.disabled = false; }
       const mark = recent => recent ? '<span class="ab-badge warn">近期用过</span>' : '<span class="ab-badge ok">近期未用</span>';
+      const matchNote = item => item.approximate ? '<span class="ab-badge warn">近似匹配</span>' : '';
       if (!res.ok) {
         out.innerHTML = `<span style="color:var(--danger)">未命中 / 提示：${esc(res.error)}</span>`;
       } else if (res.source === "magpie") {
@@ -1380,7 +1385,7 @@
           ? `<div style="font-size:.84rem;display:flex;flex-direction:column;gap:6px">
               <b>神偷 · ${items.length} 张公开候选</b>
               ${items.map((it) => `<div style="padding:6px 10px;border-radius:8px;background:var(--card)">
-                <div class="ab-row"><b>${esc([it.work, it.character, it.emotion].filter(Boolean).join(' · ') || '未标记角色')}</b> ${mark(it.recent)}</div>
+                <div class="ab-row"><b>${esc([it.work, it.character, it.emotion].filter(Boolean).join(' · ') || '未标记角色')}</b> ${matchNote(it)} ${mark(it.recent)}</div>
                 <div style="margin-top:4px">${esc(it.scene || '暂无描述')}</div>
                 ${it.overlay ? `<div style="color:var(--muted)">图中文字「${esc(it.overlay)}」</div>` : ''}
               </div>`).join("")}
@@ -1390,7 +1395,8 @@
         out.innerHTML = `<div class="ab-row">
           <img src="${esc(res.url)}" style="width:72px;height:72px;object-fit:contain;border-radius:8px;background:var(--card)" />
           <div style="flex:1;min-width:0">
-            <div><b>命中：${esc(res.meta?.name || res.caption)}</b> ${mark(res.recent)}</div>
+            <div><b>命中：${esc(res.meta?.name || res.caption)}</b> ${matchNote(res)} ${mark(res.recent)}</div>
+            ${res.meta?.scene ? `<div>${esc(res.meta.scene)}</div>` : ''}
             <code style="font-size:.78rem;word-break:break-all;color:var(--primary)">${esc(res.markdown)}</code>
           </div>
         </div>`;

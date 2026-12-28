@@ -100,6 +100,7 @@ def run(screens: Path | None):
             panel.wait_for_selector(".ab-stats")
             panel.click('[data-tab="memes"]')
             expect(panel.locator("#m-recent")).to_contain_text("0 / 18")
+            expect(panel.locator("#m-magpie")).to_contain_text("未检测到")
             panel.fill("#m-test-q", "歪头不解")
             panel.fill("#m-test-emotion", "疑问")
             panel.fill("#m-test-character", "兔子")
@@ -118,6 +119,7 @@ def run(screens: Path | None):
             panel.fill("#m-test-character", "")
             panel.click("#m-test-btn")
             expect(panel.locator("#m-test-out")).to_contain_text("歪头不解")
+            expect(panel.locator("#m-test-out")).to_contain_text("橙发女孩歪着头")
             expect(panel.locator("#m-test-out")).to_contain_text("近期未用")
             expect(panel.locator("#m-test-out")).to_contain_text("#meme)")
             for w in (1440, 390, 320):
@@ -146,6 +148,7 @@ def run(screens: Path | None):
                                     "work": "森林茶会",
                                     "emotion": "confused",
                                     "scene": "小熊歪头",
+                                    "approximate": True,
                                     "overlay": "<b>怎么了</b>",
                                     "recent": True,
                                 },
@@ -165,7 +168,7 @@ def run(screens: Path | None):
             expect(panel.locator("#m-test-out")).to_contain_text("森林茶会 · 小熊")
             expect(panel.locator("#m-test-out")).to_contain_text("<b>怎么了</b>")
             expect(panel.locator("#m-test-out .ab-badge")).to_have_text(
-                ["近期用过", "近期未用"]
+                ["近似匹配", "近期用过", "近期未用"]
             )
             expect(panel.locator("#m-test-out")).not_to_contain_text("undefined")
             panel.unroute("**/memes/test")

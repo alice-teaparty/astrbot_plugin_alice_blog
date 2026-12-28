@@ -13,34 +13,39 @@ from urllib.parse import urlsplit
 # Aliases also provide a bounded fallback query for older Magpie indexes.
 MOODS = {
     "happy": "开心 快乐 高兴 好耶 欢呼 得意 笑 笑嘻嘻 微笑 欢乐 大笑 笑死 哈哈 满足 开心果 嬉笑 欢快 灿烂 笑容 笑眯眯",
-    "excitement": "欢快地跳 手舞足蹈 跳起 雀跃 欢快地挥 眼睛放光 闪闪发光 兴奋 激动 元气 庆祝 欢呼 期待 安利 狂喜 星星眼 激动不已",
+    "excitement": "欢快地跳 手舞足蹈 跳起 雀跃 欢快地挥 眼睛放光 两眼放光 双眼放光 眼前一亮 眼睛发亮 闪闪发光 兴奋 激动 元气 庆祝 欢呼 期待 安利 狂喜 星星眼 激动不已 亢奋 鼓劲",
     "sad": "难过 伤心 失落 低落 伤感 心碎 沮丧 委屈 难受 悲伤 emo 不开心",
     "cry": "哭 泪珠 泪花 泪眼 抽泣 哭泣 流泪 泪目 大哭 呜呜 含泪 委屈 破防 崩溃 爆哭 泪汪汪 哭了 想哭 哭哭 眼泪 泪水",
     "angry": "生气 愤怒 怒 火大 恼火 抗议 拍桌 气鼓鼓 气愤 暴怒 不满 抓狂",
     "troll": "围观 看热闹 偷看 探头 旁观 嘲笑 窃笑 戏谑 吐槽 调侃 看戏 吃瓜 捉弄 恶作剧 调皮 嘲讽 偷笑 坏笑 滑稽 搞怪 乐子",
-    "sigh": "无奈 叹气 无语 吐槽 汗颜 心累 扶额",
-    "dumb": "无语 发呆 呆滞 呆住 傻眼 呆萌 面无表情 沉默 目瞪口呆",
+    "sigh": "无奈 叹气 叹息 无语 吐槽 汗颜 心累 扶额 无力回天",
+    "dumb": "无语 发呆 呆滞 呆住 傻眼 发愣 愣住 呆萌 面无表情 沉默 目瞪口呆",
     "confused": "困惑 疑问 问号 不解 迷惑 疑惑 茫然 好奇 什么情况 一脸懵 懵圈",
     "think": "思考 分析 沉思 琢磨 推理 托腮 思索 认真 想想",
     "shy": "绯红 通红 脸颊微红 羞红 害羞 脸红 羞涩 腼腆 羞耻 不好意思",
     "embarrassed": "尴尬 汗颜 窘迫 尴笑 社死 不好意思",
-    "surprised": "惊讶 惊呆 震惊 吃惊 震撼 惊喜 离谱 惊愕 大吃一惊",
+    "surprised": "惊讶 惊呆 震惊 吃惊 震撼 惊喜 离谱 惊愕 大吃一惊 惊呼 目瞪口呆",
     "love": "喜爱 喜欢 爱心 心动 可爱 爱慕 温柔 比心 拥抱 贴贴 赞美",
     "fear": "害怕 恐惧 惊恐 紧张 瑟瑟发抖 惊慌 害怕极了",
-    "disgust": "嫌弃 厌恶 讨厌 鄙视 不屑 反感 白眼",
+    "disgust": "嫌弃 厌恶 讨厌 鄙视 鄙夷 不屑 反感 白眼",
+    "refusal": "拒绝 拒收 不行 不同意 婉拒 打咩 举x牌",
+    "relaxed": "优雅 悠闲 惬意 闲适 从容 放松 淡定 平静 悠然 慢悠悠",
     "tired": "睡帽 被窝 睡意 哈欠 打盹 睡梦 犯懒 困 好困 犯困 困了 困死 想睡 累 疲惫 疲倦 困倦 瞌睡 睡觉 睡着 晚安 慵懒 打哈欠 摆烂 躺平 累了 心累 sleep",
     "thank": "鞠躬 行礼 感谢 谢谢 感激 致谢 道谢 多谢 辛苦了",
 }
 # A visible action or prop carries more information than a general mood.
 MOTIFS = (
-    "喝茶 品茶 泡茶 下午茶 奶茶 茶杯 红茶 热茶 茶壶 端茶 捧茶 饮茶 喝着茶 喝口茶 喝杯茶",
+    "喝茶 品茶 泡茶 下午茶 奶茶 茶杯 红茶 热茶 茶壶 端茶 捧茶 饮茶 喝着茶 喝口茶 喝杯茶 端着茶杯 端起茶杯 捧着茶杯",
     "举杯 干杯 碰杯 举起杯 举着杯 举起茶杯",
     "挥手 招手 打招呼 问好 早安 欢迎 你好",
     "托腮 托着下巴 撑着下巴",
     "歪头 歪着头 侧着头",
     "拍桌 拍案 捶桌",
     "翻白眼 白眼",
-    "捂脸 掩面 遮脸",
+    "捂脸 掩面 遮脸 捂住脸 捂着脸 蒙住脸",
+    "后仰 战术后仰 身体后倾 向后仰",
+    "趴桌 趴在桌上 趴在桌子上 趴在桌面 趴在桌边 趴在书桌 趴在课桌 趴在桌前 趴在桌 趴在办公桌 趴在桌面上",
+    "端杯 捧杯 端起杯 端着杯 捧着杯 举着杯子 拿着杯 手持杯",
     "比心 手指爱心",
     "拥抱 抱抱 贴贴",
     "吃饭 干饭 美食 好吃 吃东西 进食 大快朵颐",
@@ -70,7 +75,7 @@ MOTIFS = (
     "脸红 红着脸 红了脸 双颊泛红 通红 绯红 脸颊微红 脸颊红 红晕 面红耳赤 红扑扑",
     "鞠躬 行礼 弯腰道谢",
     "睡帽 枕头 被窝 被子 睡衣",
-    "笑眯眯 嘻嘻 笑嘻嘻 笑容 微笑 轻笑 含笑 露齿笑 大笑 开心地笑 满面笑容 嘴角上扬 咧嘴笑 笑着 笑脸 狂笑 笑意",
+    "微笑 浅笑 笑眯眯 嘻嘻 笑嘻嘻 笑容 轻笑 含笑 露齿笑 大笑 开心地笑 满面笑容 嘴角上扬 咧嘴笑 笑着 笑脸 狂笑 笑意",
 )
 NEIGHBORS = (
     {"happy", "excitement"},
@@ -79,11 +84,17 @@ NEIGHBORS = (
     {"dumb", "sigh"},
     {"think", "confused"},
     {"sigh", "tired"},
+    {"disgust", "refusal"},
 )
 _FIELDS = ("name", "action", "desc", "scene", "scenes", "tags", "overlay_text")
 _SPLIT = re.compile(r"[^\w\u3400-\u9fff]+")
 _ALIASES = {k: (k, *words.split()) for k, words in MOODS.items()}
 _MOTIFS = tuple(group.split() for group in MOTIFS)
+_BY_NAME = {group[0]: i for i, group in enumerate(_MOTIFS)}
+_TEA, _CUP, _SMILE = (_BY_NAME[k] for k in ("喝茶", "端杯", "微笑"))
+_PROPS = ("奶茶", "红茶", "茶壶", "下午茶")
+_GESTURES = {_BY_NAME[k] for k in ("捂脸", "后仰", "趴桌")}
+_REACTIONS = {"surprised", "disgust", "refusal", "sigh", "dumb"}
 _TERMS = {word for group in [*_ALIASES.values(), *_MOTIFS] for word in group}
 _NEGATED = re.compile(
     r"(?:不要|没有|别再|别|不想|并非|不是|不能|避免|拒绝|不再|不许|不|没)(?:在|再|要|想)?("
@@ -156,6 +167,8 @@ _FILLER = {
     "日常",
     "眼神",
     "满脸",
+    "端着",
+    "捧着",
 }
 _CUES = re.compile(
     "|".join(sorted({w for w in _TERMS | _FILLER if len(w) > 1}, key=len, reverse=True))
@@ -298,6 +311,14 @@ class Intent:
             return []
         text = compact(base)
         options = [f"{self.character} {base}".strip(), base]
+        # A short, visually grounded second search helps local indexes whose
+        # descriptions lack the idiom in the original prompt.
+        if _TEA in self.required and self.tea_scene:
+            options.append("捧杯 端起杯子 喝水 吸饮料 惬意")
+        elif self.required & _GESTURES and "surprised" in self.requested:
+            options.append("震惊 惊讶 目瞪口呆 捂脸")
+        elif self.required & _GESTURES and "sigh" in self.requested:
+            options.append("叹气 无奈 扶额 心累")
         if self.emotion and self.query:
             options.append(self.query)
         # Search at most three times. A new search invalidates the previous slots.
@@ -313,7 +334,41 @@ class Intent:
     def details(self) -> tuple[str, ...]:
         return _details(_positive(compact(self.query)))
 
-    def score(self, item: dict) -> int:
+    @cached_property
+    def requested(self) -> set[str]:
+        return moods(compact(self.query))
+
+    @cached_property
+    def explicit(self) -> set[str]:
+        return moods(compact(self.emotion))
+
+    @cached_property
+    def required(self) -> set[int]:
+        return motifs(compact(self.query) + " " + compact(self.emotion))
+
+    @cached_property
+    def tea_scene(self) -> bool:
+        return bool(re.search(r"看戏|看热闹|吃瓜|围观|旁观", _positive(self.query)))
+
+    def _near_action(self, missing: set[int], found: set[int], image: str) -> bool:
+        # Only conventional reaction poses may fall back to the visible
+        # reaction itself. Never infer an arbitrary missing object from a tag.
+        if missing <= _GESTURES:
+            if "surprised" in self.requested:
+                return bool(
+                    moods(image) & {"surprised"}
+                    or (_BY_NAME["捂脸"] in found and "惊恐" in image)
+                )
+            if "sigh" in self.requested:
+                return any(w in image for w in ("叹气", "叹息", "扶额", "无奈"))
+        if self.tea_scene and _TEA in self.required and missing <= {_TEA, _SMILE}:
+            return _TEA in found or (
+                _CUP in found
+                and any(w in image for w in ("喝水", "饮料", "啜饮", "品尝"))
+            )
+        return False
+
+    def score(self, item: dict, *, near: bool = False) -> int:
         if self.character and compact(self.character) not in compact(
             item.get("character")
         ):
@@ -331,13 +386,18 @@ class Intent:
             [visual(item), compact(item.get("character")), compact(item.get("work"))]
         )
         known = labels + " " + evidence
-        explicit = moods(em)
-        wanted = explicit or moods(q)
+        explicit = self.explicit
+        wanted = explicit or self.requested
         primary = moods(compact(item.get("category") or item.get("emotion")))
         depicted = moods(image)
-        need = motifs(q + " " + em)
-        found = motifs(image or known)
-        if any(not _supports(term, known) for term in self.details):
+        need = self.required
+        found = motifs(image)
+        subjects = " ".join(
+            [image, compact(item.get("character")), compact(item.get("work"))]
+        )
+        if any(prop in q and prop not in image for prop in _PROPS):
+            return 0
+        if any(not _supports(term, subjects) for term in self.details):
             return 0
         if not q and not em:
             return 0
@@ -355,11 +415,31 @@ class Intent:
             "困倦",
         ) and "tired" not in depicted:
             return 0
-        for negated in _NEGATED.findall(raw):
+        for negated in _NEGATED.findall(raw + " " + em):
             if motifs(negated) & found or moods(negated) & (primary | depicted):
                 return 0
-        if need and not need.issubset(found):
+        missing = need - found
+        if missing and not (near and self._near_action(missing, found, image)):
             return 0
+        # A broad reaction such as 无语 does not erase a more specific
+        # expression such as 嫌弃. Require the latter in the actual drawing.
+        specific = self.requested & {"surprised", "disgust", "refusal"}
+        if specific and (not explicit or explicit <= _REACTIONS):
+            # A startled smile is a poor answer to a negative reaction, even
+            # when the same prompt mentions surprise as well as rejection.
+            wanted = specific & {"disgust", "refusal"} or specific
+            if not related(wanted, depicted | primary):
+                if not (near and missing and "surprised" in wanted and "惊恐" in image):
+                    return 0
+                wanted = {"fear"}
+        elif "excitement" in self.requested and "happy" in explicit:
+            wanted = {"excitement"}
+            if "excitement" not in depicted | primary:
+                return 0
+        if self.tea_scene and _TEA in need and wanted <= {"troll", "relaxed", "happy"}:
+            if primary & {"sad", "angry", "cry", "fear", "disgust"}:
+                return 0
+            wanted = set()
         if wanted and not related(wanted, primary | depicted | moods(known)):
             return 0
         if (
@@ -369,7 +449,18 @@ class Intent:
             and not (wanted & depicted)
         ):
             return 0
-        score = 12 * len(need) + min(6, 3 * len(self.details))
+        score = 12 * len(need & found) + min(6, 3 * len(self.details))
+        if near and missing:
+            score += 5
+            if _TEA in missing and _CUP in found:
+                # Both the cup and the drinking action have been confirmed.
+                # Let a quieter onlooker rotate with a smiling one.
+                score += 7 + 2 * int("吃瓜" in evidence or "围观" in evidence)
+        if need or self.requested:
+            score += 3 * len(self.requested & depicted)
+            score += 2 * len(explicit & (depicted | moods(labels)))
+        if len(specific) > 1 and "disgust" in specific and "disgust" in depicted:
+            score += 6
         if wanted:
             score += 8 if wanted & primary else 4
             # Reward evidence in the drawing above loose genre/scene labels.

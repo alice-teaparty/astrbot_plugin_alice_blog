@@ -10,12 +10,13 @@ import time
 import unittest
 from contextlib import closing
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
-from fixture import ROOT, Group, create_plugin
+from fixture import PLUGIN, ROOT, Group, create_plugin
 
 # isort: split
+from astrbot_plugin_alice_blog import meme_service
 from astrbot_plugin_alice_blog.meme_match import Intent, content_key, moods, usable_url
 from astrbot_plugin_alice_blog.meme_service import WINDOW, MemeService
 from quart import Quart
@@ -69,6 +70,17 @@ class Magpie:
         return asset
 
 
+class LocalMagpie(Magpie):
+    def get_capabilities(self):
+        return {"features": ["structured_search", "local_search"]}
+
+    async def search_meme_candidates(self, event, query, *, limit, filters, local_only):
+        assert local_only is True and filters["scope"] == "public"
+        return await super().search_meme_candidates(
+            event, query, limit=limit, filters=filters
+        )
+
+
 class Ferry:
     def __init__(self):
         self.calls = []
@@ -91,6 +103,32 @@ class Ferry:
 
 
 class Match(unittest.TestCase):
+    def test_reviewed_pool_and_reaction_constraints(self):
+        schema = json.loads((PLUGIN / "_conf_schema.json").read_text("utf8"))
+        pool = json.loads(schema["builtin_meme_pool"]["default"])
+        self.assertEqual(len(pool), 14)
+        self.assertEqual(len({usable_url(row["url"]) for row in pool}), 14)
+        self.assertTrue(all(row["desc"] and row["caption"] for row in pool))
+        self.assertFalse(any(Intent("喝茶看戏").score(row, near=True) for row in pool))
+        drink = candidate(1, "happy", "小熊端起杯子喝水，神情惬意")
+        self.assertGreater(Intent("喝茶看戏").score(drink, near=True), 0)
+        self.assertEqual(Intent("喝茶看戏").score(drink), 0)
+        for intent in (
+            Intent("喝茶"),
+            Intent("喝红茶看戏"),
+            Intent("拿茶壶喝茶看戏"),
+            Intent("喝茶看戏", character="白兔"),
+            Intent("不要端杯，喝茶看戏"),
+            Intent("紫水晶望远镜 喝茶看戏"),
+            Intent("端茶看戏", "伤心"),
+        ):
+            self.assertEqual(intent.score(drink, near=True), 0, intent)
+        reaction = Intent("嫌弃 震惊 拒绝", "无语")
+        self.assertFalse(reaction.score(candidate(2, "surprised", "开心地惊呼")))
+        self.assertFalse(reaction.score(candidate(3, "dumb", "发呆，面无表情")))
+        self.assertGreater(reaction.score(candidate(4, "dumb", "翻白眼，神情无语")), 0)
+        self.assertFalse(Intent("战术后仰震惊捂脸").score(drink, near=True))
+
     def test_details_outweigh_a_generic_mood(self):
         plain = candidate(1, desc="小熊戴着帽子微笑")
         correct = candidate(2, desc="小熊开心地骑自行车")
@@ -209,6 +247,163 @@ class Memes(unittest.IsolatedAsyncioTestCase):
     async def asyncTearDown(self):
         self.assertFalse(self.host.sent)
         self.assertTrue(all(i.released == 1 for i in self.mag.assets))
+        self.assertFalse(self.service._pending)
+
+    async def test_six_reaction_prompts_use_distinct_local_images_and_real_captions(
+        self,
+    ):
+        self.mag = LocalMagpie()
+        self.assertTrue(self.service.get_status()["magpie_local_search"])
+        self.mag.rows = [
+            candidate(1, "excitement", "小熊双手握拳，神情兴奋开心"),
+            candidate(2, "happy", "小熊端起杯子喝水，神情惬意"),
+            candidate(3, "fear", "小熊双手捂脸，惊恐发抖"),
+            candidate(4, "dumb", "小熊双手捧杯默默吸饮料"),
+            candidate(5, "sigh", "小熊闭眼叹气"),
+            candidate(6, "disgust", "小熊皱眉，嫌弃又无语"),
+            candidate(7, "dumb", "小熊发呆"),
+        ]
+        cases = [
+            ("两眼放光 兴奋吃瓜", "开心", "激动吃瓜", False),
+            ("端茶杯浅笑喝茶看戏", "优雅", "爱丽丝优雅端茶微笑看戏", True),
+            ("战术后仰震惊捂脸", "无语", "战术后仰目瞪口呆", True),
+            ("端着茶杯 看热闹 悠闲微笑", "悠闲", "优雅看戏", True),
+            ("趴在桌上叹气无语", "无语", "累趴叹气", True),
+            ("嫌弃 震惊 拒绝", "无语", "震惊嫌弃", False),
+        ]
+        links = set()
+        for query, emotion, caption, approximate in cases:
+            with self.subTest(query=query):
+                before = len(self.mag.queries)
+                picked = await self.service.pick_meme(
+                    Group("111"), query, emotion=emotion, caption=caption
+                )
+                self.assertTrue(picked["ok"], picked)
+                self.assertLessEqual(len(self.mag.queries) - before, 3)
+                self.assertEqual(picked["provider"], "magpie_ferry")
+                self.assertEqual(picked["approximate"], approximate)
+                self.assertNotIn(picked["url"], links)
+                links.add(picked["url"])
+                self.assertTrue(picked["markdown"].endswith("#meme)"))
+                if approximate:
+                    self.assertEqual(picked["caption"], picked["meta"]["scene"])
+                    self.assertNotIn(caption, picked["markdown"])
+        self.assertEqual(len(self.ferry.calls), 6)
+        self.assertEqual(self.service.get_status()["recent_count"], 6)
+
+    async def test_near_result_is_labelled_and_exact_results_have_priority(self):
+        self.mag = LocalMagpie()
+        drink = candidate(1, "happy", "小熊端起杯子喝水，神情惬意")
+        self.mag.rows = [drink]
+        preview = await self.service.search_magpie_preview("喝茶看戏")
+        self.assertTrue(preview["items"][0]["approximate"])
+        self.assertEqual(preview["items"][0]["scene"], drink["desc"])
+        self.assertFalse(self.ferry.calls)
+        self.assertFalse(self.service._history())
+        self.mag.by_query["捧杯 端起杯子 喝水 吸饮料 惬意"] = [
+            candidate(2, "relaxed", "小熊喝茶看戏")
+        ]
+        exact = await self.service.pick_meme(self.event, "喝茶看戏")
+        self.assertFalse(exact["approximate"])
+        self.assertIn("小熊喝茶", exact["caption"])
+        self.mag.by_query.clear()
+        result = await self.plugin.tool_blog_pick_meme(
+            self.event, "喝茶看戏", caption="白兔喝红茶"
+        )
+        self.assertIn("近似匹配", result)
+        self.assertIn(drink["desc"], result)
+        self.assertIn("#meme)", result)
+        self.assertNotIn("红茶", result)
+
+    async def test_legacy_search_has_room_for_slow_vector_and_does_not_retry(self):
+        self.assertFalse(self.service.get_status()["magpie_local_search"])
+        self.mag.rows = [candidate(1, "happy", "小熊端起杯子喝水")]
+        clock = SimpleNamespace(monotonic=lambda: 0, time=time.time)
+        search = self.mag.search_meme_candidates
+
+        async def slow(*args, **kwargs):
+            rows = await search(*args, **kwargs)
+            clock.monotonic = lambda: 37.46
+            return rows
+
+        self.mag.search_meme_candidates = slow
+        with (
+            patch.object(meme_service, "time", clock),
+            patch.object(asyncio, "wait_for", wraps=asyncio.wait_for) as wait,
+        ):
+            rows = await self.service._candidates(
+                self.mag, self.event, Intent("喝茶看戏"), {}
+            )
+        self.assertEqual(wait.await_args.kwargs["timeout"], 55)
+        self.assertEqual(len(self.mag.queries), 1)
+        self.assertEqual(rows[0][1]["hash"], self.mag.rows[0]["hash"])
+
+    async def test_search_budget_and_provider_failures_use_only_matching_fallback(self):
+        self.mag = LocalMagpie()
+        self.mag.rows = [candidate(1)]
+        self.config.update(
+            meme_mode="auto",
+            builtin_meme_pool=[
+                {"name": "开心", "url": "https://img.example.org/a.png"}
+            ],
+        )
+        stopped = asyncio.Event()
+
+        async def stall(*a, **kw):
+            try:
+                await asyncio.Event().wait()
+            finally:
+                stopped.set()
+
+        with (
+            patch.object(meme_service, "LOCAL_SEARCH_SECONDS", 0.04),
+            patch.object(self.mag, "search_meme_candidates", side_effect=stall),
+        ):
+            result = await self.service.pick_meme(self.event, "开心")
+            self.assertTrue(stopped.is_set())
+            self.assertEqual(result["provider"], "builtin_pool")
+            failed = await self.service.pick_meme(self.event, "伤心")
+            self.assertIn("检索超时", failed["error"])
+            self.assertFalse(self.ferry.calls)
+        self.config["builtin_meme_pool"][0]["url"] = "https://img.example.org/b.png"
+        self.ferry.forced = TimeoutError()
+        result = await self.service.pick_meme(self.event, "开心")
+        self.assertEqual(result["provider"], "builtin_pool")
+        self.assertEqual(len(self.ferry.calls), 1)
+        self.assertFalse(self.service.list_cloud_cache())
+        with patch.object(
+            self.service, "_external", new=AsyncMock(side_effect=LookupError("private"))
+        ):
+            self.config["builtin_meme_pool"][0]["url"] = "https://img.example.org/c.png"
+            result = await self.service.pick_meme(self.event, "开心")
+            self.assertEqual(result["provider"], "builtin_pool")
+            self.assertNotIn("private", str(result))
+
+    async def test_different_events_can_upload_in_parallel_without_repeating(self):
+        self.mag.rows = [candidate(1), candidate(2)]
+        upload = self.ferry.upload_asset
+        waiting, resume = asyncio.Event(), asyncio.Event()
+
+        async def gated(event, asset, **kwargs):
+            if event is self.event:
+                waiting.set()
+                await resume.wait()
+            return await upload(event, asset, **kwargs)
+
+        self.ferry.upload_asset = gated
+        first = asyncio.create_task(self.service.pick_meme(self.event, "开心"))
+        try:
+            await asyncio.wait_for(waiting.wait(), timeout=3)
+            second = await asyncio.wait_for(
+                self.service.pick_meme(Group("222"), "开心"), timeout=3
+            )
+            self.assertFalse(first.done())
+        finally:
+            resume.set()
+            result = await first
+        self.assertNotEqual(second["url"], result["url"])
+        self.assertEqual(len(self.ferry.calls), 2)
+        self.assertEqual(self.service.get_status()["recent_count"], 2)
 
     async def test_recycled_slot_never_maps_to_an_old_url(self):
         with closing(sqlite3.connect(self.service.db_path)) as db, db:
