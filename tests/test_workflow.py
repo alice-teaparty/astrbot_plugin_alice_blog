@@ -639,7 +639,10 @@ class Workflow(unittest.IsolatedAsyncioTestCase):
             )
         await self.plugin.initialize()
         await self.plugin.initialize()
-        self.assertEqual(len(self.plugin._workers), 3)
+        self.assertEqual(len(self.plugin._workers), 4)
+        self.assertEqual(
+            sum(t.get_name() == "alice-blog-replies" for t in self.plugin._workers), 1
+        )
         await asyncio.wait_for(self.plugin._vision_queue.join(), timeout=3)
         for _ in range(50):
             if not self.store.get_summary_stats()["known_groups"]:

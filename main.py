@@ -16,6 +16,7 @@ from astrbot.api.event import AstrMessageEvent, MessageChain, filter
 from astrbot.api.message_components import Image, Plain
 from astrbot.api.star import Context, Star, register
 
+from .auto_reply import AutoReply
 from .banners import manage_banners
 from .blog_client import AliceBlogClient, BlogAPIError
 from .delivery import (
@@ -31,6 +32,7 @@ from .group_archive import GroupArchiveStore, GroupImageAssetHandle
 from .media import download_image
 from .meme_service import MemeService
 from .plugin_api import AliceBlogWebAPI
+from .reply_policy import ReplyError
 
 # Only integration boundaries may encounter exceptions outside this set.
 OPERATION_ERRORS = (
@@ -46,7 +48,7 @@ OPERATION_ERRORS = (
 
 
 def _user_error(exc: Exception) -> str:
-    if isinstance(exc, (BlogAPIError, InvalidPush)):
+    if isinstance(exc, (BlogAPIError, InvalidPush, ReplyError)):
         return str(exc)
     logger.warning(f"[alice_blog] 操作未完成：{type(exc).__name__}")
     return "操作未完成，请稍后重试或联系管理员。"
@@ -55,8 +57,8 @@ def _user_error(exc: Exception) -> str:
 @register(
     "astrbot_plugin_alice_blog",
     "alice-teaparty",
-    "爱丽丝动态博客全能管家（幂等发布、群聊图文记忆与传图、发文自动群推送、双模式表情包配图、评论互动、自定义模块成长与高级 WebUI）",
-    "2.1.0",
+    "爱丽丝动态博客全能管家（幂等发布、群聊图文记忆与传图、发文自动群推送、双模式表情包配图、人格与对话记忆自动回信、自定义模块成长与高级 WebUI）",
+    "2.2.0",
     "https://github.com/alice-teaparty/astrbot_plugin_alice_blog",
 )
 class AliceBlogPlugin(Star):
@@ -79,10 +81,11 @@ class AliceBlogPlugin(Star):
         self._vision_dropped = 0
         self._vision_locks = [asyncio.Lock() for _ in range(32)]
         self._closed = False
+        self.replies = AutoReply(self)
         self.web_api = AliceBlogWebAPI(self)
         self.web_api.register()
         logger.info(
-            f"[alice_blog] 插件 v2.1.0 已加载 -> {self.client.base_url} "
+            f"[alice_blog] 插件 v2.2.0 已加载 -> {self.client.base_url} "
             f"(meme_mode={config.get('meme_mode', 'auto')}, group_recap={config.get('enable_group_recap', True)})"
         )
 
@@ -94,6 +97,10 @@ class AliceBlogPlugin(Star):
             ]
             self._workers.append(
                 asyncio.create_task(self._periodic_cleanup(), name="alice-blog-cleanup")
+            )
+
+            self._workers.append(
+                asyncio.create_task(self.replies.run(), name="alice-blog-replies")
             )
 
     async def terminate(self) -> None:
@@ -1183,7 +1190,7 @@ class AliceBlogPlugin(Star):
         comment_id: int,
         content: str,
     ) -> str:
-        """以「爱丽丝本尊」身份回复访客的博客评论（前台会显示专属爱丽丝徽章）。
+        """以「爱丽丝本尊」身份回复访客的博客评论（仅处理未回复的公开留言，已回过会跳过）。
 
         Args:
             comment_id(number): 要回复的评论 ID（从 blog_comments_unread 获取）
@@ -1192,7 +1199,7 @@ class AliceBlogPlugin(Star):
         if not self.config.get("enable_llm_tools", True):
             return "博客 AI 工具已在配置中关闭。"
         try:
-            await self.client.reply_comment(int(comment_id), content.strip())
+            await self.replies.manual(int(comment_id), content.strip())
             return f"已以爱丽丝身份回复评论 #{comment_id}！"
         except OPERATION_ERRORS as e:
             return f"回复评论失败：{_user_error(e)}"

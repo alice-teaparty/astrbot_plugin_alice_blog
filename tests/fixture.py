@@ -35,12 +35,27 @@ class TestFerry:
         }
 
 
+class FakePersona:
+    personas_v3 = (
+        {"name": "妹妹爱丽丝", "prompt": "你是爱丽丝，语气有点俏皮。"},
+        {"name": "茶会主人", "prompt": "你是安静的茶会主人。"},
+    )
+
+    async def get_default_persona_v3(self):
+        return self.personas_v3[0]
+
+    def get_persona_v3_by_id(self, name):
+        return next((p for p in self.personas_v3 if p["name"] == name), None)
+
+
 class TestHost:
     def __init__(self):
         self.routes = []
         self.sent = []
         self.reject = set()
         self.calls = 0
+        self.persona_manager = FakePersona()
+        self.prompts = []
         self.ferry = None
 
     def register_web_api(self, path, fn, methods, desc):
@@ -50,6 +65,21 @@ class TestHost:
         if name == "astrbot_plugin_imgbed_ferry" and self.ferry:
             return SimpleNamespace(star_cls=self.ferry)
         return None
+
+    def meta(self):
+        return SimpleNamespace(id="茶会 · 本地测试")
+
+    def get_all_providers(self):
+        return [self]
+
+    def get_provider_by_id(self, name):
+        return self if name == self.meta().id else None
+
+    async def llm_generate(self, **kwargs):
+        self.prompts.append(kwargs)
+        return SimpleNamespace(
+            role="assistant", completion_text="那就给你留一杯热可可，奶泡也一起留着。"
+        )
 
     def get_using_provider(self, umo=None):
         return self
@@ -128,6 +158,13 @@ def test_host():
     @app.get("/")
     async def dashboard():
         return await app.send_static_file("index.html")
+
+    @app.post("/_fixture/check-letters")
+    async def check_letters():
+        # Only registered on this loopback test host. Drive one full cycle
+        # without speeding up the production clock or touching real visitors.
+        await plugin.replies.tick()
+        return {"ok": True}
 
     @app.before_serving
     async def start():

@@ -23,6 +23,8 @@ _FIELD_HINTS = frozenset(
         "原评论不存在",
         "回复内容不能为空",
         "原评论已删除",
+        "评论已回复或不再可回复",
+        "请填写有效的评论编号与 1 至 1500 字的回复",
         "slug(英文/数字) 与 title 不能为空",
         "widget_key 与 title 不能为空",
         "name 和 url 不能为空",
@@ -117,7 +119,7 @@ class AliceBlogClient:
         headers = {
             "Authorization": f"Bearer {self.api_key}",
             "Content-Type": "application/json",
-            "User-Agent": "AstrBot-AliceBlog-Plugin/2.0",
+            "User-Agent": "AstrBot-AliceBlog-Plugin/2.2",
         }
         clean_params = {
             k: str(v) for k, v in (params or {}).items() if v is not None and v != ""
@@ -215,12 +217,31 @@ class AliceBlogClient:
 
     # --- 评论互动 ---
     async def list_comments(
-        self, *, unread: bool = False, limit: int = 30
+        self, *, unread: bool = False, limit: int = 30, include_count: bool = False
     ) -> dict[str, Any]:
         return await self._request(
             "GET",
             "/comments",
-            params={"unread": "1" if unread else "0", "limit": limit},
+            params={
+                "unread": "1" if unread else "0",
+                "limit": limit,
+                "count": "1" if include_count else None,
+            },
+        )
+
+    async def comment_inbox(self, after: int | None) -> dict[str, Any]:
+        return await self._request(
+            "GET", "/comments/inbox", params={"after": after, "limit": 20}
+        )
+
+    async def comment_context(self, comment_id: int, depth: int) -> dict[str, Any]:
+        return await self._request(
+            "GET", f"/comments/{comment_id}/context", params={"depth": depth}
+        )
+
+    async def reply_once(self, comment_id: int, content: str) -> dict[str, Any]:
+        return await self._request(
+            "POST", f"/comments/{comment_id}/reply-once", json_body={"content": content}
         )
 
     async def reply_comment(self, comment_id: int, content: str) -> dict[str, Any]:

@@ -16,6 +16,7 @@ from .blog_client import BlogAPIError
 from .delivery import InvalidPush
 from .media import read_limited
 from .meme_match import usable_url
+from .reply_policy import ReplyError
 
 PLUGIN_NAME = "astrbot_plugin_alice_blog"
 
@@ -79,7 +80,7 @@ CRON_TEMPLATES = [
         "tag": "互动必备",
         "name": "定时巡查并回复访客评论",
         "cron": "0 12,20 * * *",
-        "desc": "每天中午 12:00 和晚上 20:00 自动检查博客未读留言，以「爱丽丝本尊」徽章逐条真诚/傲娇回复访客。",
+        "desc": "已开自动回信时无需再创建此任务。此模板会处理旧的未读评论。每天中午 12:00 和晚上 20:00 检查博客未读留言，以「爱丽丝本尊」徽章逐条真诚/傲娇回复访客。",
         "prompt": (
             "请调用 blog_comments_unread 检查博客上有没有访客留下的未读评论。\n"
             "如果有未读评论，请逐条查看它们对应的文章标题（必要时调用 blog_read 回忆文章内容），用爱丽丝的口吻调用 blog_comment_reply 真诚又有趣地回复每一位访客；如果没有未读评论，简短汇报即可。"
@@ -160,6 +161,12 @@ class AliceBlogWebAPI:
             ("/posts/save", self.save_post, ["POST"], "新建或更新文章"),
             ("/posts/delete", self.delete_post, ["POST"], "删除文章"),
             ("/posts/broadcast", self.broadcast_post, ["POST"], "将指定文章推送到群聊"),
+            ("/replies/status", self.reply_status, ["GET"], "读取自动回信配置与状态"),
+            ("/replies/config", self.configure_replies, ["POST"], "保存自动回信配置"),
+            ("/replies/preview", self.preview_reply, ["POST"], "试写回信，不公开"),
+            ("/replies/drafts", self.reply_drafts, ["GET"], "获取待审回信"),
+            ("/replies/original", self.reply_original, ["GET"], "核对草稿的原留言"),
+            ("/replies/dismiss", self.dismiss_reply, ["POST"], "跳过本条回信"),
             ("/comments", self.list_comments, ["GET"], "获取评论列表"),
             ("/comments/reply", self.reply_comment, ["POST"], "以爱丽丝身份回复评论"),
             ("/comments/delete", self.delete_comment, ["POST"], "删除评论"),
@@ -263,7 +270,7 @@ class AliceBlogWebAPI:
         return jsonify({"status": "error", "message": msg}), code
 
     def _request_error(self, exc: Exception):
-        if isinstance(exc, InvalidPush):
+        if isinstance(exc, (InvalidPush, ReplyError)):
             return self._err(str(exc))
         if isinstance(exc, BlogAPIError):
             return self._err(str(exc), exc.status if 400 <= exc.status <= 599 else 502)
@@ -276,6 +283,7 @@ class AliceBlogWebAPI:
         cfg = self.plugin.config
         data = {
             "connected": False,
+            "reply_mode": cfg.get("reply_mode", "off"),
             "blog_url": self.plugin.client.base_url,
             "meme": await asyncio.to_thread(self.plugin.meme_service.get_status),
             "recap": await asyncio.to_thread(
@@ -398,10 +406,59 @@ class AliceBlogWebAPI:
         except REQUEST_ERRORS as exc:
             return self._request_error(exc)
 
+    async def reply_status(self):
+        try:
+            return self._ok(await self.plugin.replies.status())
+        except REQUEST_ERRORS as exc:
+            return self._request_error(exc)
+
+    async def configure_replies(self):
+        try:
+            data = await request.get_json(silent=True)
+            return self._ok(
+                await self.plugin.replies.configure(data, self._apply_config)
+            )
+        except REQUEST_ERRORS as exc:
+            return self._request_error(exc)
+
+    async def preview_reply(self):
+        try:
+            return self._ok(
+                await self.plugin.replies.preview(await request.get_json(silent=True))
+            )
+        except REQUEST_ERRORS as exc:
+            return self._request_error(exc)
+
+    async def reply_drafts(self):
+        try:
+            replies = self.plugin.replies
+            drafts = await replies.drafts(int(request.args.get("before", 0)))
+            return self._ok({"items": drafts[:20], "more": len(drafts) > 20})
+        except REQUEST_ERRORS as exc:
+            return self._request_error(exc)
+
+    async def reply_original(self):
+        try:
+            return self._ok(
+                await self.plugin.replies.draft_detail(int(request.args["id"]))
+            )
+        except REQUEST_ERRORS as exc:
+            return self._request_error(exc)
+
+    async def dismiss_reply(self):
+        try:
+            body = await request.get_json(silent=True) or {}
+            await self.plugin.replies.dismiss(int(body.get("id", 0)))
+            return self._ok({"ok": True})
+        except REQUEST_ERRORS as exc:
+            return self._request_error(exc)
+
     async def list_comments(self):
         try:
             unread = request.args.get("unread", "0") == "1"
-            res = await self.plugin.client.list_comments(unread=unread, limit=60)
+            res = await self.plugin.client.list_comments(
+                unread=unread, limit=60, include_count=True
+            )
             return self._ok(res)
         except REQUEST_ERRORS as exc:
             return self._request_error(exc)
@@ -413,7 +470,11 @@ class AliceBlogWebAPI:
             content = str(body.get("content", "")).strip()
             if not cid or not content:
                 return self._err("评论 ID 与回复内容不能为空")
-            return self._ok(await self.plugin.client.reply_comment(cid, content))
+            return self._ok(
+                await self.plugin.replies.manual(
+                    cid, content, follow_up=body.get("follow_up") is True
+                )
+            )
         except REQUEST_ERRORS as exc:
             return self._request_error(exc)
 
@@ -421,7 +482,9 @@ class AliceBlogWebAPI:
         try:
             body = await request.get_json(silent=True) or {}
             cid = int(body.get("id", 0))
-            return self._ok(await self.plugin.client.delete_comment(cid))
+            result = await self.plugin.client.delete_comment(cid)
+            await self.plugin.replies.dismiss(cid)
+            return self._ok(result)
         except REQUEST_ERRORS as exc:
             return self._request_error(exc)
 

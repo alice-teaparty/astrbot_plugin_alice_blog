@@ -72,6 +72,78 @@
     "default": true,
     "hint": "默认仅管理员发起的对话可让爱丽丝增删、替换、排序或恢复轮播。查看列表不受此项限制。关闭后按 AI 总开关及成长工具开关执行。"
   },
+  "reply_mode": {
+    "description": "自动回信模式",
+    "type": "string",
+    "default": "off",
+    "hint": "off 关闭，draft 只存草稿，auto 直接向新评论公开回信。建议使用插件面板的评论互动设置。",
+    "options": [
+      "off",
+      "draft",
+      "auto"
+    ]
+  },
+  "reply_provider": {
+    "description": "回信对话模型",
+    "type": "string",
+    "default": "",
+    "hint": "留空跟随 AstrBot 默认对话模型。",
+    "_special": "select_provider"
+  },
+  "reply_persona": {
+    "description": "回信人格 ID",
+    "type": "string",
+    "default": "",
+    "hint": "留空跟随 AstrBot 默认人格。可在插件面板下拉选择。"
+  },
+  "reply_interval": {
+    "description": "检查间隔（分钟）",
+    "type": "int",
+    "default": 5,
+    "hint": "1 至 1440。没有新评论时只查一次编号。"
+  },
+  "reply_batch": {
+    "description": "每轮处理上限",
+    "type": "int",
+    "default": 3,
+    "hint": "1 至 10。"
+  },
+  "reply_daily": {
+    "description": "每日自动生成上限",
+    "type": "int",
+    "default": 30,
+    "hint": "1 至 500，按北京时间计数，包含自动重试，不含手动试写。"
+  },
+  "reply_depth": {
+    "description": "记住同一条对话的上文条数",
+    "type": "int",
+    "default": 6,
+    "hint": "0 到 12。只取当前公开文章下的直接上文，0 表示关闭。"
+  },
+  "reply_length": {
+    "description": "回信字数上限",
+    "type": "int",
+    "default": 120,
+    "hint": "20 至 500。"
+  },
+  "reply_style": {
+    "description": "回信风格补充",
+    "type": "text",
+    "default": "",
+    "hint": "最多 800 字，留空沿用人格语气。"
+  },
+  "reply_notes": {
+    "description": "博客公开记忆",
+    "type": "text",
+    "default": "",
+    "hint": "可供公开回复引用的背景，最多 1500 字，请勿填写私人资料。"
+  },
+  "reply_skip_words": {
+    "description": "跳过词",
+    "type": "text",
+    "default": "",
+    "hint": "命中昵称或正文时留给人工处理，逗号或换行分隔，最多 500 字。"
+  },
   "enable_group_recap": {
     "description": "开启群聊消息与图片记忆采集",
     "type": "bool",

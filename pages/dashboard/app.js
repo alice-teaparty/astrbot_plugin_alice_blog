@@ -19,6 +19,7 @@
   let editToken=0;
   const changedForms = new Set();
   function formKey(el) {
+    if(activeTab==='comments' && el.closest('#reply-form') && el.name)return 'reply-settings';
     if(el.closest(".carousel-editor")) return "";
     if(activeTab==='growth')return el.id.startsWith('g-p')?'page':el.id.startsWith('g-w')?'widget':'friend';
     if(activeTab==='settings'||activeTab==='overview')return activeTab;
@@ -202,15 +203,16 @@
   }
 
   async function apiPost(ep, body = {}) {
-    const form = {'settings/save':'settings','recap/config':'overview','pages/save':'page','widgets/save':'widget','friends/add':'friend','memes/config':'meme-settings'}[ep];
+    const form = {'replies/config':'reply-settings','settings/save':'settings','recap/config':'overview','pages/save':'page','widgets/save':'widget','friends/add':'friend','memes/config':'meme-settings'}[ep];
     const version=tabGeneration;
-    if(form){if(saving)throw new Error('正在保存，请稍候。');saving=true;contentEl.inert=true;}
+    const writing=form||['comments/reply','comments/delete','replies/dismiss'].includes(ep);
+    if(writing){if(saving)throw new Error('正在保存，请稍候。');saving=true;contentEl.inert=true;}
     try {
       const result=await postRequest(ep,body);
       if(version!==tabGeneration)throw new DOMException('已切换栏目','AbortError');
       if(form)saved(form);
       return result;
-    } finally { if(form){saving=false;contentEl.inert=false;} }
+    } finally { if(writing){saving=false;contentEl.inert=false;} }
   }
   async function postRequest(ep, body) {
     const bridge = await waitForBridge();
@@ -409,7 +411,8 @@
             <span class="ab-badge">通用表情池：${m.builtin_pool_count ?? 0} 张</span>
           </div>
           <div class="ab-row">
-            <button type="button" class="ab-btn ab-btn-primary" id="open-carousel">管理轮播图</button>
+            <button type="button" class="ab-btn ab-btn-primary" id="open-letters">自动回信 · ${{off:'已关闭',draft:'仅草稿',auto:'自动发布'}[d.reply_mode]||'已关闭'}</button>
+            <button type="button" class="ab-btn" id="open-carousel">管理轮播图</button>
             <button class="ab-btn" id="btn-sync-bgm">同步 Bangumi 追番</button>
             <a class="ab-btn" href="${esc(blogUrl)}/random" target="_blank" rel="noopener">随缘逛一篇 ↗</a>
             <a class="ab-btn" href="${esc(blogUrl)}/admin" target="_blank" rel="noopener">博客独立后台 ↗</a>
@@ -463,6 +466,10 @@
         recap_default_messages: Number(document.getElementById("rc-msg-limit").value || 300),
       });
       categories=[];toast("群聊图文采集与推群配置已保存！");
+    };
+    document.getElementById('open-letters').onclick = () => {
+      const tab=document.querySelector('.ab-tab[data-tab=comments]');
+      tab.click(); tab.focus({preventScroll:true}); tab.closest('nav').scrollIntoView({block:'start'});
     };
     document.getElementById('open-carousel').onclick = () => {
       const tab=document.querySelector('.ab-tab[data-tab=settings]');
@@ -752,87 +759,10 @@
     if (next) next.onclick = async () => { if(await mayLeave()){postPage++;renderTab();} };
   }
 
-  // ==================== 3. 评论互动（未读筛选 + 行内回复） ====================
-  let cmtOnlyUnread = false;
-
+  // ==================== 3. 评论互动 ====================
   async function renderComments() {
-    const d = await apiGet("comments", { unread: cmtOnlyUnread ? "1" : "0" });
-    const comments = d.comments || [];
-    if (!cmtOnlyUnread) {
-      updateUnreadBadge(comments.filter((c) => !c.is_admin && !c.replied_by_alice).length);
-    } else {
-      updateUnreadBadge(comments.length);
-    }
-    contentEl.innerHTML = `<div class="ab-card">
-      <div class="ab-row" style="justify-content:space-between;margin-bottom:14px">
-        <h3 style="margin:0">访客评论管理 (${comments.length})</h3>
-        <div class="ab-row">
-          <button id="c-all" class="ab-btn ab-btn-sm ${!cmtOnlyUnread ? "ab-btn-primary" : ""}">全部留言</button>
-          <button id="c-unread" class="ab-btn ab-btn-sm ${cmtOnlyUnread ? "ab-btn-primary" : ""}">仅看待回复</button>
-        </div>
-      </div>
-      <div class="ab-table-wrap">
-        <table class="ab-table">
-          <thead><tr><th>访客 / 状态</th><th>所在文章</th><th>留言内容与行内回复</th><th>操作</th></tr></thead>
-          <tbody>
-            ${comments.map((c) => `<tr>
-              <td style="white-space:nowrap">
-                <b>${esc(c.author_name)}</b><br/>
-                ${c.is_admin ? '<span class="ab-badge ok">爱丽丝本尊</span>' : (c.replied_by_alice ? '<span class="ab-badge">已回复</span>' : '<span class="ab-badge warn">待回复</span>')}
-                <div style="font-size:.74rem;color:var(--muted);margin-top:3px">${esc((c.created_at || "").slice(0, 16))}</div>
-              </td>
-              <td><a href="${esc(blogUrl)}/posts/${encodeURIComponent(c.post_slug || "")}" target="_blank" style="color:var(--primary)">${esc(c.post_title || c.post_slug || "")}</a></td>
-              <td>
-                <div style="white-space:pre-wrap">${esc(c.content)}</div>
-                <div id="ir-${c.id}" class="ab-inline-reply hidden">
-                  <textarea id="irt-${c.id}" class="ab-textarea" style="min-height:68px" placeholder="以爱丽丝本尊的口吻回复 @${esc(c.author_name)}…"></textarea>
-                  <div class="ab-row" style="justify-content:flex-end">
-                    <button class="ab-btn ab-btn-sm" data-ircancel="${c.id}">取消</button>
-                    <button class="ab-btn ab-btn-sm ab-btn-primary" data-irsend="${c.id}">发送回复</button>
-                  </div>
-                </div>
-              </td>
-              <td class="ab-row" style="flex-wrap:nowrap">
-                ${!c.is_admin ? `<button class="ab-btn ab-btn-sm ab-btn-primary" data-open-ir="${c.id}">回复</button>` : ""}
-                <button class="ab-btn ab-btn-sm ab-btn-danger" data-cdel="${c.id}">删除</button>
-              </td>
-            </tr>`).join("") || '<tr><td colspan="4" style="color:var(--muted);text-align:center;padding:24px">暂无评论，茶会静悄悄的～</td></tr>'}
-          </tbody>
-        </table>
-      </div>
-    </div>`;
-
-    document.getElementById("c-all").onclick = () => { cmtOnlyUnread = false; renderComments(); };
-    document.getElementById("c-unread").onclick = () => { cmtOnlyUnread = true; renderComments(); };
-    contentEl.querySelectorAll("[data-open-ir]").forEach((btn) => {
-      btn.onclick = () => {
-        const box = document.getElementById("ir-" + btn.dataset.openIr);
-        box.classList.toggle("hidden");
-        if (!box.classList.contains("hidden")) document.getElementById("irt-" + btn.dataset.openIr)?.focus();
-      };
-    });
-    contentEl.querySelectorAll("[data-ircancel]").forEach((btn) => {
-      btn.onclick = () => document.getElementById("ir-" + btn.dataset.ircancel).classList.add("hidden");
-    });
-    contentEl.querySelectorAll("[data-irsend]").forEach((btn) => {
-      btn.onclick = async () => {
-        const id = Number(btn.dataset.irsend);
-        const text = document.getElementById("irt-" + id).value.trim();
-        if (!text) return toast("请输入回复内容", true);
-        await apiPost("comments/reply", { id, content: text });
-        toast("已以爱丽丝身份回复！");
-        renderComments();
-      };
-    });
-    contentEl.querySelectorAll("[data-cdel]").forEach((btn) => {
-      btn.onclick = async () => {
-        const ok = await openConfirm("删除评论", "确定删除该评论及其子回复吗？");
-        if (!ok) return;
-        await apiPost("comments/delete", { id: Number(btn.dataset.cdel) });
-        toast("评论已删除");
-        renderComments();
-      };
-    });
+    return window.mountLetters({root:contentEl,apiGet,apiPost,esc,toast,confirm:openConfirm,report,saved,
+      mark:key=>{changedForms.add(key);dirty=true;},blogUrl,unread:updateUnreadBadge});
   }
 
   // ==================== 4. 群聊图文记忆画廊（全新大杀器） ====================
