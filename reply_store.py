@@ -115,6 +115,26 @@ class ReplyStore:
                 )
             ]
 
+    def phases(self, ids: list[int]) -> dict[int, str]:
+        """Resolve only the displayed rows from the local queue, in one snapshot."""
+        if not ids:
+            return {}
+        with self.connection() as db:
+            db.execute("BEGIN")
+            mode, cursor = db.execute(
+                "SELECT mode,cursor FROM inbox WHERE singleton=1"
+            ).fetchone()
+            placeholders = ",".join("?" for _ in ids)
+            known = dict(
+                db.execute(
+                    f"SELECT id, phase FROM jobs WHERE id IN ({placeholders})", ids
+                )
+            )
+            for cid in ids:
+                new = mode != "off" and cursor is not None and cid > cursor
+                known.setdefault(cid, "waiting" if new else "operator")
+            return known
+
     def pending(self, cid: int) -> dict | None:
         with self.connection() as db:
             row = db.execute(

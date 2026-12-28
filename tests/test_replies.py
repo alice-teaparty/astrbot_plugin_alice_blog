@@ -389,6 +389,33 @@ class Replies(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(HoldReply):
                 clean_response(SimpleNamespace(completion_text=text), 120, "")
 
+    async def test_inbox_labels_and_public_only_panel_fields(self):
+        web = self.app.test_client()
+
+        async def rows():
+            data = await (
+                await web.get("/api/astrbot_plugin_alice_blog/comments?unread=1")
+            ).get_json()
+            self.assertEqual(data["status"], "ok")
+            self.assertNotIn("author_email", str(data))
+            self.assertNotIn("ip_hash", str(data))
+            return {c["id"]: c["reply_phase"] for c in data["data"]["comments"]}
+
+        old = await self.add()
+        await self.config(mode="draft", batch=1)
+        a, b = await self.add(), await self.add()
+        labels = await rows()
+        self.assertEqual(labels[old], "operator")
+        self.assertEqual(labels[a], "waiting")
+        await self.r.tick()
+        labels = await rows()
+        self.assertEqual(labels[a], "draft")
+        self.assertEqual(labels[b], "queued")
+        await self.r.dismiss(b)
+        self.assertEqual((await rows())[b], "held")
+        await self.config(mode="auto")
+        self.assertEqual((await rows())[a], "draft")
+
     async def test_web_routes_and_non_disclosure(self):
         web = self.app.test_client()
         prefix = "/api/astrbot_plugin_alice_blog/replies/"

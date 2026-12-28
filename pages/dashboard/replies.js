@@ -2,9 +2,16 @@
 window.mountLetters = async ({root, apiGet, apiPost, esc, toast, confirm, report, saved, mark, blogUrl, unread}) => {
   let status=null, pane='inbox', onlyUnread=false, requestId=0, statusId=0, totalUnread=null;
   const labels={off:'已关闭',draft:'仅草稿',auto:'自动发布'};
-  const phases={manual:'手动回复',sent:'自动发布',draft:'待审核',held:'已跳过',failed:'需检查',queued:'待处理'};
+  const phases={operator:'仅手动',waiting:'待巡查',manual:'手动回复',sent:'自动发布',draft:'待审核',held:'已跳过',failed:'需检查',queued:'待处理'};
   const q=key=>root.querySelector(key);
-  const when=ts=>ts ? new Date(ts*1000).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false}) : '尚未检查';
+  // SQLite stores UTC. Use the same UTC+8 clock for the article, inbox, log and daily limit.
+  const atBeijing=ms=>new Date(ms+8*3600000).toISOString().slice(0,16).replace('T',' ');
+  const when=ts=>ts ? atBeijing(ts*1000).slice(5) : '尚未检查';
+  function posted(value){
+    const raw=String(value||'').trim(), iso=raw.replace(' ','T');
+    const time=Date.parse(/(?:Z|[+-]\d{2}:?\d{2})$/i.test(iso)?iso:iso+'Z');
+    return Number.isFinite(time)?atBeijing(time):raw;
+  }
   const button=(key,text,style='')=>`<button class="ab-btn ${style}" type="button" ${key}>${text}</button>`;
   const bind=(key,fn)=>{q(key).onclick=fn;};
   const spin=async(el,text,fn)=>{
@@ -98,7 +105,7 @@ window.mountLetters = async ({root, apiGet, apiPost, esc, toast, confirm, report
       await spin(q('#reply-save'),'保存中…',async()=>{
         status=await apiPost('replies/config',{settings,revision:data.revision,confirm_publish:enable});
         ++statusId; close();toast('回信设置已保存。');
-        if(pane==='recent')await select('recent');
+        if(pane==='recent'||(pane==='inbox'&&!unsavedEditors()))await select(pane);
       });
     };
     bind('#reply-cancel',async()=>{close();await refreshStatus();});
@@ -127,17 +134,19 @@ window.mountLetters = async ({root, apiGet, apiPost, esc, toast, confirm, report
   function entry(c,draft=null){
     const id=Number(c.id),admin=!!c.is_admin,answered=!!c.replied_by_alice;
     const hidden=c.status && c.status!=='approved';
+    const phase=Object.prototype.hasOwnProperty.call(phases,c.reply_phase)?c.reply_phase:'';
+    const canSkip=['waiting','queued','draft','failed'].includes(phase);
     const name=esc(c.author_name||'访客'),title=esc(c.post_title||'文章');
     const icon=admin?'博':esc(Array.from(c.author_name||'客')[0]);
     const article=c.post_slug?`<a target="_blank" rel="noopener" href="${esc(blogUrl)}/posts/${encodeURIComponent(c.post_slug)}">${title} ↗</a>`:title;
     const actions=draft ? button('data-skip="'+id+'"','跳过') :
-      (admin||hidden?'':button('data-open-ir="'+id+'"',answered?'追评':'回复','ab-btn-primary')+(!answered ? button('data-skip="'+id+'"','跳过自动回复') : ''))+button('data-cdel="'+id+'"','删除','letter-remove');
+      (admin||hidden?'':button('data-open-ir="'+id+'"',answered?'追评':'回复','ab-btn-primary')+(!answered && canSkip ? button('data-skip="'+id+'"','跳过自动回复') : ''))+button('data-cdel="'+id+'"','删除','letter-remove');
     return `<article class="letter-entry" id="comment-${id}">
       <div class="letter-stamp ${admin?'is-alice':''}" aria-hidden="true">${icon}</div>
       <div class="letter-main">
-        <div class="letter-meta"><strong>${name}</strong><span>${admin?'博主':hidden?'未公开':answered?'已回复':draft?'待审核':'访客'}　#${id}</span>${article}</div>
+        <div class="letter-meta"><strong>${name}</strong><span>${admin?'博主':hidden?'未公开':answered?'已回复':draft?'待审核':phases[phase]||'访客'}　#${id}</span>${article}</div>
         <p class="letter-body">${esc(c.content)}</p>
-        <div class="letter-foot"><time>${esc(c.created_at||'')}</time><div class="letters-actions">${actions}</div></div>
+        <div class="letter-foot"><time title="北京时间">${esc(posted(c.created_at))}</time><div class="letters-actions">${actions}</div></div>
         ${admin?'':`<div id="ir-${id}" class="letter-answer ${draft?'':'hidden'}">
           <textarea id="irt-${id}" maxlength="1500" class="ab-textarea" aria-label="回复 ${name}" placeholder="回复 ${name}…">${esc(draft?.draft||'')}</textarea>
           <div class="letters-actions">${draft?'':button('data-ircancel="'+id+'"','取消')}${button('data-irsend="'+id+'" data-follow="'+Number(answered)+'"','发布回复','ab-btn-primary')}</div></div>`}
@@ -145,7 +154,8 @@ window.mountLetters = async ({root, apiGet, apiPost, esc, toast, confirm, report
   }
   function timeline(){
     const z=status.state;
-    return `<div class="letter-log"><p class="letter-tip">${z.counts.queued||0} 条等待处理　·　${z.counts.sent||0} 条自动发布　·　${z.counts.held||0} 条已跳过　·　展示近 30 天最新 12 条记录</p>
+    const start=z.started?'启用时间 '+atBeijing(z.started*1000)+'　·　已检查到 #'+z.cursor+'　·　':'记录时间均为';
+    return `<div class="letter-log"><p class="letter-tip">${start}北京时间</p><p class="letter-tip">${z.counts.queued||0} 条等待处理　·　${z.counts.sent||0} 条自动发布　·　${z.counts.held||0} 条已跳过　·　展示近 30 天最新 12 条记录</p>
       ${z.recent.map(j=>`<div><time>${when(j.changed)}</time><strong>#${j.id}</strong><span>${phases[j.phase]}</span><span>${esc(j.note||'')}${j.due?' 下次重试不早于 '+when(j.due):''}</span></div>`).join('')||'<p class="letter-quiet">还没有回信记录。</p>'}</div>`;
   }
   let before=0, previous=[];
@@ -200,7 +210,7 @@ window.mountLetters = async ({root, apiGet, apiPost, esc, toast, confirm, report
         try{await apiPost('comments/reply',{id,content:text,follow_up:a.follow==='1'});}finally{input.readOnly=false;}
         if(a.follow!=='1'&&totalUnread!==null){totalUnread=Math.max(0,totalUnread-1);unread(totalUnread);}
         input.defaultValue=input.value;b.closest('.letter-entry').innerHTML='<p>已公开回复 #'+id+'。</p>';
-        if(!unsavedEditors()){saved('reply-text');if(pane==='drafts')await select(pane);}
+        if(!unsavedEditors()){saved('reply-text');await select(pane);}
         toast('回信已发布。');await refreshStatus();
       });
     }
@@ -209,7 +219,7 @@ window.mountLetters = async ({root, apiGet, apiPost, esc, toast, confirm, report
       if(!await confirm(remove?'删除这条评论？':'跳过这封回信？',remove?'该评论与所有子回复都会删除。':'保留原留言，停止自动处理并移除相应草稿。之后仍可手动回复。'))return;
       return spin(b,'处理中…',async()=>{
         await apiPost(remove?'comments/delete':'replies/dismiss',{id});
-        if(remove || pane==='drafts')(b.closest('[data-draftid]')||b.closest('.letter-entry')).remove();else b.replaceWith(document.createTextNode('已跳过'));
+        if(remove || pane==='drafts')(b.closest('[data-draftid]')||b.closest('.letter-entry')).remove();else{const label=b.closest('.letter-entry').querySelector('.letter-meta span');label.textContent='已跳过　#'+id;b.remove();}
         if(!unsavedEditors()){saved('reply-text');if(remove||pane==='drafts')await select(pane);}
         else if(remove){const counts=await apiGet('comments',{unread:'1'});if(counts.unread_total!=null){totalUnread=counts.unread_total;unread(totalUnread);}}
         toast(remove?'已删除。':'已跳过。');await refreshStatus();

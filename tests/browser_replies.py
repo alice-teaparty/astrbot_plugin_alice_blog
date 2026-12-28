@@ -15,7 +15,9 @@ def run(screens: Path | None):
     with sync_playwright() as pw:
         browser = pw.chromium.launch(headless=True)
         ctx = browser.new_context(
-            locale="zh-CN", viewport={"width": 1440, "height": 950}
+            locale="zh-CN",
+            timezone_id="America/Chicago",
+            viewport={"width": 1440, "height": 950},
         )
         ctx.add_init_script(BRIDGE)
         ctx.route(
@@ -131,6 +133,12 @@ def run(screens: Path | None):
             click("#m-ok")
             expect(loc("#reply-mode")).to_have_attribute("data-state", "auto")
             assert status()["state"]["cursor"] == old
+            expect(loc("#comment-1 time")).to_have_text("2026-12-24 23:58")
+            expect(loc("#comment-1 .letter-meta")).to_contain_text("仅手动")
+            expect(loc("#comment-1 [data-skip]")).to_have_count(0)
+            print(
+                "PASS post and reply times use Beijing even in a different system timezone"
+            )
             print("PASS conflicting edits, publication consent and first-run cursor")
             click("#reply-settings")
             for width in (
@@ -211,6 +219,8 @@ def run(screens: Path | None):
             click("[data-pane=recent]")
             expect(loc(".letter-log")).to_contain_text("手动回复")
             expect(loc(".letter-log")).to_contain_text("已跳过")
+            expect(loc(".letter-log")).to_contain_text("启用时间")
+            expect(loc(".letter-log")).to_contain_text("北京时间")
             print(
                 "PASS auto on new comments only, draft editing, skip, records and unsaved drafts"
             )

@@ -1,6 +1,9 @@
 /* Reply desk • all text remains real, selectable and editable. */
 .letters,.letter-field,.letter-main,.letters-identity>div{min-width:0}
 .letters :is(.letter-meta strong,.letter-meta a,#reply-result,#reply-summary span,.letter-log span){overflow-wrap:anywhere;min-width:0;max-width:100%}
+.letters :is(input,textarea,select,button,summary,#reply-editor){scroll-margin-top:78px}
+@media(max-width:840px){.letters :is(input,textarea,select,button,summary,#reply-editor){scroll-margin-top:112px}}
+#reply-list .letter-log .letter-tip+.letter-tip{margin-top:-7px}
 .letters [hidden]{display:none!important}
 .letters-top,.letters-identity,.letters-actions,.letters-nav,.letter-meta,.letter-foot,.letter-filter,.sample-row,.letter-original{display:flex;align-items:center;gap:12px}
 .letters-top,.letter-filter,.letter-foot{justify-content:space-between;flex-wrap:wrap}

@@ -158,6 +158,22 @@ class AutoReply:
                 "published": False,
             }
 
+    async def label_comments(self, items: list[dict]) -> None:
+        """Distinguish older or skipped comments from items queued for generation."""
+        await self._init()
+        candidates = [
+            c
+            for c in items
+            if not c.get("is_admin")
+            and not c.get("replied_by_alice")
+            and c.get("status") == "approved"
+        ]
+        labels = await asyncio.to_thread(
+            self.store.phases, [c["id"] for c in candidates]
+        )
+        for c in candidates:
+            c["reply_phase"] = labels[c["id"]]
+
     async def drafts(self, before: int) -> list[dict]:
         await self._init()
         return await asyncio.to_thread(self.store.drafts, before)

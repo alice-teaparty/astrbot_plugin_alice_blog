@@ -426,6 +426,10 @@ class AliceBlogWebAPI:
             return self._ok(
                 await self.plugin.replies.preview(await request.get_json(silent=True))
             )
+        except ReplyError as exc:
+            # ReplyError messages are fixed, never provider bodies or visitor text.
+            logger.info("[alice_blog] 回信试写未完成，%s", str(exc))
+            return self._request_error(exc)
         except REQUEST_ERRORS as exc:
             return self._request_error(exc)
 
@@ -459,6 +463,12 @@ class AliceBlogWebAPI:
             res = await self.plugin.client.list_comments(
                 unread=unread, limit=60, include_count=True
             )
+            # The panel only needs the public author, post and message fields.
+            items = res.get("comments", [])
+            for item in items:
+                item.pop("author_email", None)
+                item.pop("ip_hash", None)
+            await self.plugin.replies.label_comments(items)
             return self._ok(res)
         except REQUEST_ERRORS as exc:
             return self._request_error(exc)
