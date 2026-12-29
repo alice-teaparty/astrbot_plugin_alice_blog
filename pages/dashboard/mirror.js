@@ -109,14 +109,15 @@
     stop();const serial=++sequence, next=(pendingBook+delta+pages.length)%pages.length;
     pendingBook=next;
     const prefix = matchMedia('(max-width: 660px)').matches ? './mini-' : './desk-';
-    const pair = [0,1].map(n=>{const el=new Image();el.src=prefix+next+n+'.webp';return el;});
+    const file = n => String(next)+n+'.webp'+(next===2 && n===1?'?v=2':'');
+    const pair = [0,1].map(n=>{const el=new Image();el.src=prefix+file(n);return el;});
     try { await Promise.all(pair.map(img=>img.decode())); }
     catch { if (serial===sequence) { pendingBook=book; settle(0); } return; }
     if (serial!==sequence) return;
     book=next;
     [first,other].forEach((img,n)=>{
-      img.previousElementSibling.srcset='./mini-'+book+n+'.webp';
-      img.src='./desk-'+book+n+'.webp';
+      img.previousElementSibling.srcset='./mini-'+file(n);
+      img.src='./desk-'+file(n);
     });
     settle(0);
   }
